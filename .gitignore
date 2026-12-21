@@ -1,0 +1,7 @@
+# Built by build.cmd; people get them from the releases page.
+*.exe
+# What the crabs learn and the settings on this computer.
+fighters.dat
+fighters.dat.new
+brains.dat
+settings.txt
