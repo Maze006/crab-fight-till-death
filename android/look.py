@@ -1,5 +1,6 @@
 # Looks at raw screenshots from `adb exec-out screencap`, for check.sh.
 #   look.py colors SHOT        how many pixels are crab orange, crab blue and STOP red, and where the red is
+#   look.py top SHOT           the commonest colors, to see what went wrong
 #   look.py differ SHOT OTHER  how many pixels differ clearly between two shots
 import struct, sys
 
@@ -12,7 +13,12 @@ def read(path):
 def near(r, g, b, want, slack):
     return abs(r - want[0]) <= slack and abs(g - want[1]) <= slack and abs(b - want[2]) <= slack
 
-if sys.argv[1] == "colors":
+if sys.argv[1] == "top":
+    from collections import Counter
+    w, h, px = read(sys.argv[2])
+    c = Counter((px[i], px[i + 1], px[i + 2]) for i in range(0, w * h * 4, 12))
+    print("%dx%d" % (w, h), " ".join("#%02x%02x%02x:%d" % (k + (n,)) for k, n in c.most_common(12)))
+elif sys.argv[1] == "colors":
     w, h, px = read(sys.argv[2])
     orange = blue = red = 0
     rx = ry = 0

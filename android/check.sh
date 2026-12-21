@@ -5,7 +5,13 @@ set -u
 APP=io.github.maze006.crabfight
 OUT=android/check
 mkdir -p $OUT
-fail() { echo "FAILED: $1"; adb logcat -d > $OUT/logcat.txt; exit 1; }
+fail() {
+  echo "FAILED: $1"
+  for f in $OUT/*.raw; do echo "$f: $(python3 android/look.py top $f)"; done
+  adb logcat -d > $OUT/logcat.txt
+  grep -E "CrabFight|AndroidRuntime|monodroid|mono-rt|DOTNET|crabfight" $OUT/logcat.txt | tail -80
+  exit 1
+}
 shot() { adb exec-out screencap > $OUT/$1.raw; adb exec-out screencap -p > $OUT/$1.png; }
 
 APK=$(ls android/out/*-Signed.apk | head -1)
