@@ -36,7 +36,8 @@ elif sys.argv[1] == "colors":
         r, g, b = px[i], px[i + 1], px[i + 2]
         if near(r, g, b, (0xd9, 0x77, 0x57), 14): orange += 1
         elif near(r, g, b, (0x5b, 0x9b, 0xd5), 14): blue += 1
-        elif near(r, g, b, (209, 33, 33), 12) or near(r, g, b, (240, 61, 51), 12):
+        elif (near(r, g, b, (209, 33, 33), 12) or near(r, g, b, (240, 61, 51), 12)) and (i // 4) % w > w // 2 and (i // 4) // w < h // 4:
+            # only in the top right corner, where the STOP button is: app icons can be red too
             red += 1
             rx += (i // 4) % w
             ry += (i // 4) // w
