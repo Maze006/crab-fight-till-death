@@ -89,6 +89,7 @@ namespace CrabFight
             c.ShakeX = jolt > 0 ? Math.Sin(show.Clock * 60) * jolt * 0.6 : 0;
             c.ShakeY = jolt > 0 ? Math.Cos(show.Clock * 77) * jolt * 0.35 : 0;
 
+            foreach (Zone z in f.Zones) if (z.Kind != ZoneKind.None) DrawZone(z);
             foreach (Fx x in show.Fxs) if (IsOnFloor(x.Kind)) DrawFx(x);
             foreach (Ghost g in show.Ghosts)
                 c.Box(g.X - 4.5, g.Y + g.Z + (g.IsFlipped ? 0 : 1.8), 9, 5.2, Canvas.Faint(Show.Body[g.Who], 0.4 * (1 - g.T / 8)));
@@ -97,6 +98,8 @@ namespace CrabFight
             // What stands on the floor, from the farthest to the nearest.
             standing.Clear();
             for (int i = 0; i < 2; i++) { int who = i; Stand(f.Crabs[i].Y, () => DrawCrab(f.Crabs[who], who)); }
+            foreach (Decoy d in f.Decoys) if (d.Alive) { Decoy decoy = d; Stand(d.Y, () => DrawDecoy(decoy)); }
+            foreach (Limb l in show.Limbs) { Limb limb = l; Stand(l.Y, () => DrawLimb(limb)); }
             if (f.Item != Gear.Spear) Stand(f.ItemY, () => DrawItem(f));
             foreach (IceWall w in f.Walls)
             {
@@ -132,7 +135,7 @@ namespace CrabFight
         public static void DrawMarks(Canvas g, Show show)
         {
             // Scorched first, then dug, then cracked, with what was spilt on top.
-            foreach (MarkKind kind in new[] { MarkKind.Scorch, MarkKind.Frost, MarkKind.Crater, MarkKind.Crack, MarkKind.Dent, MarkKind.Ink, MarkKind.Arrow })
+            foreach (MarkKind kind in new[] { MarkKind.Scorch, MarkKind.Frost, MarkKind.Crater, MarkKind.Crack, MarkKind.VoidCrack, MarkKind.Dent, MarkKind.Ink, MarkKind.Arrow })
                 foreach (Mark m in show.Marks) if (m.Kind == kind) DrawMark(g, m, Math.Min(1, (m.Until - show.Clock) / 4));
         }
 
@@ -207,6 +210,28 @@ namespace CrabFight
                     g.Line(m.X, m.Y, lean, 0, m.Size, Canvas.Faint(Wood, part));
                     g.Line(m.X, m.Y, lean, m.Size, m.Size + 2, Canvas.Faint(0xffe05252, part));
                     break;
+                case MarkKind.VoidCrack:
+                    // Dark purple-black spiderweb crack left by Gravity Well.
+                    g.Oval(m.X, m.Y, m.Size * 0.4, m.Size * 0.4 * Flat, Canvas.Faint(0xff10041c, 0.55 * part));
+                    int spokes = 7;
+                    for (int s = 0; s < spokes; s++)
+                    {
+                        double a0 = s * Math.PI * 2 / spokes + m.Seed % 7 * 0.1, a1 = (s + 1) * Math.PI * 2 / spokes + m.Seed % 7 * 0.1;
+                        double x = m.X, y = m.Y;
+                        for (int ring = 1; ring <= 3; ring++)
+                        {
+                            double r0 = m.Size * ring / 3.0;
+                            double nx = m.X + Math.Cos(a0) * r0, ny = m.Y + Math.Sin(a0) * r0 * Flat;
+                            double segAng = Math.Atan2(ny - y, nx - x), segLen = Fight.Far(nx - x, ny - y);
+                            g.Line(x, y, segAng, 0, segLen, Canvas.Faint(0xff140520, 0.9 * part));
+                            g.Line(x, y - 1, segAng, 0, segLen, Canvas.Faint(0xff6b2bbf, 0.45 * part));
+                            // Spiderweb cross-strand connecting to the next spoke.
+                            double wx = m.X + Math.Cos(a1) * r0 * 0.85, wy = m.Y + Math.Sin(a1) * r0 * 0.85 * Flat;
+                            g.Line(nx, ny, Math.Atan2(wy - ny, wx - nx), 0, Fight.Far(wx - nx, wy - ny), Canvas.Faint(0xff2a0d45, 0.65 * part));
+                            x = nx; y = ny;
+                        }
+                    }
+                    break;
             }
         }
 
@@ -240,14 +265,18 @@ namespace CrabFight
             }
             else
             {
+                bool isLoser = show.IsFinishing && show.Fight.Winner >= 0 && who == 1 - show.Fight.Winner;
+                int lost = isLoser ? show.LimbsLost : 0;
                 bool isLow = crab.Act == Act.Daze || crab.Act == Act.Thrust || crab.Act == Act.Dash || crab.Act == Act.Guard || crab.Act == Act.Heal;
                 double sink = isLow ? 1 : 0;
                 bool isWalking = crab.Act == Act.Free && crab.Down && Fight.Far(crab.Vx, crab.Vy) > 0.5;
                 int stride = isWalking ? (int)(show.Clock * 12) % 2 : -1;
-                for (int k = 0; k < 4; k++) box(2 + k * 2 + (k > 1 ? 2 : 0), 5, 1, stride == k % 2 ? 1 : 2, leg);
-                bool isArmUp = crab.Act == Act.Cheer || (crab.Act >= Act.Fire && crab.Act <= Act.Gust);
-                box(0, (crab.Act == Act.Cheer ? 0 : 2) + sink, 2.2, 2, body);
-                box(10.8, (isArmUp ? 0 : 2) + sink, 2.2, 2, body);
+                // Legs pop off one by one (lost = 1..4) while hanging on the spear.
+                for (int k = 0; k < 4; k++) if (k >= lost) box(2 + k * 2 + (k > 1 ? 2 : 0), 5, 1, stride == k % 2 ? 1 : 2, leg);
+                bool isArmUp = crab.Act == Act.Cheer || (crab.Act >= Act.Fire && crab.Act <= Act.Prism);
+                // Claws pop off after the legs (lost = 5, 6).
+                if (lost < 5) box(0, (crab.Act == Act.Cheer ? 0 : 2) + sink, 2.2, 2, body);
+                if (lost < 6) box(10.8, (isArmUp ? 0 : 2) + sink, 2.2, 2, body);
                 box(2, sink, 9, 5.2, body);
                 bool isShut = crab.Act == Act.Hurt || crab.Act == Act.Ko || crab.Act == Act.Daze || crab.Act == Act.Heal;
                 foreach (int at in new[] { 5, 9 })
@@ -255,6 +284,14 @@ namespace CrabFight
                     if (isShut) { box(at - 1, 2 + sink, 2, 0.7, Eye); continue; }
                     box(at, 1 + sink, 1, 2, Eye);
                     if (crab.Act != Act.Cheer) box(at == 5 ? 4 : 9, 0.7 + sink, 2, 0.6, Eye);
+                }
+                // Spear tip poking cleanly out the top of the impaled crab's shell!
+                if (isLoser && show.IsImpaled)
+                {
+                    c.Line(x, y + 5, Math.PI / 2, 0, 5.5, Steel);
+                    c.Dot(x - 1, y + 6.5, 0xffaeb8c0);
+                    c.Dot(x + 1, y + 6.5, 0xffaeb8c0);
+                    c.Dot(x, y + 5, 0xffd8322a);
                 }
             }
             DrawHeld(crab, x, y, true);
@@ -264,6 +301,36 @@ namespace CrabFight
                 c.Box(x - 7, y + 8, 5, 1, 0xccffffff);
                 c.Box(x - 7, y + 5, 1, 3, 0xccffffff);
                 c.Box(x + 5, y + 2, 1, 3, 0x99ffffff);
+            }
+            if (crab.Act == Act.Shock)
+            {
+                // Static-glitch yellow-white pixel bars flickering across the shocked crab.
+                int phase = (int)(show.Clock * 35);
+                for (int k = 0; k < 4; k++)
+                {
+                    double gx = x - 8 + ((phase * 7 + k * 5) % 9);
+                    double gy = y + 1 + ((phase * 3 + k * 3) % 8);
+                    c.Box(gx, gy, 5 + (k % 3), 1, k % 2 == 0 ? 0xffffffff : 0xfffff27a);
+                }
+            }
+            if (crab.Slowed && crab.Act < Act.Enter)
+            {
+                c.Ring(x, foot + 1, 10, 5.5, 0x885ce6ff);
+            }
+            if (crab.PrismTicks > 0 && crab.Act < Act.Enter)
+            {
+                // Rotating geometric pixel shield; flashes bright white when reflecting a shot.
+                bool flash = crab.PrismFlash > 0;
+                uint col = flash ? White : 0xff9eeeff, rim = flash ? White : 0xffe4d4ff;
+                double rot = show.Clock * 4.5, rx = 12, ry = 10;
+                for (int k = 0; k < 6; k++)
+                {
+                    double a0 = rot + k * Math.PI / 3, a1 = rot + (k + 1) * Math.PI / 3;
+                    double x0 = x + Math.Cos(a0) * rx, y0 = y + 4 + Math.Sin(a0) * ry;
+                    double x1 = x + Math.Cos(a1) * rx, y1 = y + 4 + Math.Sin(a1) * ry;
+                    c.Line(x0, y0, Math.Atan2(y1 - y0, x1 - x0), 0, Fight.Far(x1 - x0, y1 - y0), Canvas.Faint(k % 2 == 0 ? col : rim, flash ? 1.0 : 0.85));
+                }
+                if (flash) c.Disc(x, y + 4, 11, 0x55ffffff);
             }
             if (crab.Act == Act.Daze)
                 for (int k = 0; k < 3; k++)
@@ -278,6 +345,97 @@ namespace CrabFight
             // The five seconds, filling up.
             c.Box(x - 6, y + 13, 12, 1.4, 0xaa14301a);
             c.Box(x - 6, y + 13, 12.0 * crab.T / Fight.HealTicks, 1.4, Leaf);
+        }
+
+        void DrawLimb(Limb l)
+        {
+            Shadow(l.X, l.Y, l.Z, l.IsClaw ? 3 : 2);
+            double y = l.Y + l.Z;
+            if (l.IsClaw)
+            {
+                c.Box(l.X - 1.2, y, 2.4, 2.0, Show.Body[l.Who]);
+                c.Dot(l.X - 1.2, y, Dark[l.Who]);
+            }
+            else
+            {
+                c.Box(l.X - 1, y, 2.2, 1.1, Dark[l.Who]);
+            }
+        }
+
+        void DrawDecoy(Decoy d)
+        {
+            double x = d.X, foot = d.Y, y = foot + d.Z;
+            Shadow(x, foot, d.Z, 7);
+            double shimmer = 0.72 + 0.18 * Math.Sin(show.Clock * 18 + d.Age);
+            uint body = Canvas.Faint(Show.Body[d.Owner], shimmer), leg = Canvas.Faint(Dark[d.Owner], shimmer);
+            int face = d.Face;
+            Action<double, double, double, double, uint> box = (px, py, w, h, color) =>
+                c.Box(x - 6.5 + (face == 1 ? px : 13 - px - w), Math.Max(y, y + (7 - py - h)), w, h, color);
+            int stride = (int)(show.Clock * 14 + d.Age) % 2;
+            for (int k = 0; k < 4; k++) box(2 + k * 2 + (k > 1 ? 2 : 0), 5, 1, stride == k % 2 ? 1 : 2, leg);
+            box(0, 2, 2.2, 2, body);
+            box(10.8, 2, 2.2, 2, body);
+            box(2, 0, 9, 5.2, body);
+            foreach (int at in new[] { 5, 9 }) box(at, 1, 1, 2, Eye);
+        }
+
+        void DrawZone(Zone z)
+        {
+            double fade = Math.Min(1, Math.Min(z.Age / 8.0, (z.Life - z.Age) / 12.0));
+            if (fade <= 0) return;
+            if (z.Kind == ZoneKind.Gravity)
+            {
+                // Swirling purple-and-black pixel vortex.
+                double r = z.Radius * (0.85 + 0.15 * Math.Sin(show.Clock * 8));
+                c.Oval(z.X, z.Y, r, r * Flat, Canvas.Faint(0xff2c0a4d, 0.22 * fade));
+                c.Oval(z.X, z.Y, r * 0.55, r * 0.55 * Flat, Canvas.Faint(0xff140424, 0.45 * fade));
+                c.Oval(z.X, z.Y, 9, 9 * Flat, Canvas.Faint(0xff080110, 0.92 * fade));
+                c.Ring(z.X, z.Y, 10, 10 * Flat, Canvas.Faint(0xffb470ff, 0.85 * fade));
+                c.Ring(z.X, z.Y, r, r * Flat, Canvas.Faint(0xff7a2ee6, 0.5 * fade));
+                for (int arm = 0; arm < 4; arm++)
+                {
+                    for (int step = 1; step <= 10; step++)
+                    {
+                        double frac = step / 10.0;
+                        double ang = arm * Math.PI / 2 - show.Clock * 5.5 + frac * 2.8;
+                        double dist = 8 + frac * (r - 10);
+                        c.Box(z.X + Math.Cos(ang) * dist - 1, z.Y + Math.Sin(ang) * dist * Flat, 2, 2,
+                            Canvas.Faint(step % 2 == 0 ? 0xffa65eff : 0xff220638, (1 - frac * 0.5) * 0.85 * fade));
+                    }
+                }
+            }
+            else if (z.Kind == ZoneKind.Burn)
+            {
+                // Smoldering orange crater fire zone (4s DoT).
+                c.Oval(z.X, z.Y, z.Radius, z.Radius * Flat, Canvas.Faint(0xffc93b12, 0.30 * fade));
+                c.Oval(z.X, z.Y, z.Radius * 0.65, z.Radius * 0.65 * Flat, Canvas.Faint(0xffff7a2a, 0.38 * fade));
+                int tick = (int)(show.Clock * 16);
+                for (int k = 0; k < 6; k++)
+                {
+                    double ang = k * 1.05 + (tick % 3) * 0.15, dist = z.Radius * (0.25 + (k % 3) * 0.22);
+                    double fx = z.X + Math.Cos(ang) * dist, fy = z.Y + Math.Sin(ang) * dist * Flat;
+                    double tall = 2 + ((tick + k * 2) % 4);
+                    c.Box(fx - 1, fy, 2, tall, Canvas.Faint(k % 2 == 0 ? 0xffff8a24 : 0xffffe066, 0.85 * fade));
+                }
+            }
+            else if (z.Kind == ZoneKind.Chronos)
+            {
+                // Translucent cyan-and-silver pixel dome with rotating clock hands.
+                double r = z.Radius;
+                c.Oval(z.X, z.Y, r, r * Flat, Canvas.Faint(0xff38c8ff, 0.16 * fade));
+                c.Ring(z.X, z.Y, r, r * Flat, Canvas.Faint(0xff7aefff, 0.78 * fade));
+                c.Ring(z.X, z.Y, r - 2, (r - 2) * Flat, Canvas.Faint(0xffd8e6f0, 0.45 * fade));
+                // 12 clock-face ticks around the rim.
+                for (int k = 0; k < 12; k++)
+                {
+                    double ang = k * Math.PI / 6;
+                    c.Box(z.X + Math.Cos(ang) * (r - 4) - 0.5, z.Y + Math.Sin(ang) * (r - 4) * Flat - 0.5, 1.5, 1.5, Canvas.Faint(0xffeaf4fa, 0.75 * fade));
+                }
+                // Minute & hour clock hands turning inside the dome.
+                double minAng = -show.Clock * 2.2, hrAng = -show.Clock * 0.45;
+                c.Line(z.X, z.Y, Math.Atan2(Math.Sin(minAng) * Flat, Math.Cos(minAng)), 0, r * 0.62, Canvas.Faint(0xff9cf4ff, 0.85 * fade));
+                c.Line(z.X, z.Y, Math.Atan2(Math.Sin(hrAng) * Flat, Math.Cos(hrAng)), 0, r * 0.38, Canvas.Faint(0xffffffff, 0.9 * fade));
+            }
         }
 
         void DrawAura(Crab crab, double x, double y)
@@ -323,10 +481,20 @@ namespace CrabFight
                 c.Box(x + 6, a.Y, 4, 1, Steel);
                 return;
             }
+            // Winner holding the impaled loser aloft on a tall vertical spear!
+            bool isHoisting = show.IsImpaled && show.Fight.Winner >= 0 && a == show.Fight.Crabs[show.Fight.Winner];
+            if (isHoisting)
+            {
+                double sx = x + a.Face * 4, top = 7 + show.SpearRaise * 18;
+                c.Line(sx, y + 3, Math.PI / 2, -2, top, Wood);
+                c.Line(sx, y + 3, Math.PI / 2, top, top + 4.5, Steel);
+                return;
+            }
+            if (show.IsImpaled && a.Act == Act.Ko) return; // loser's spear is dropped/gone while skewered
             double turn, push;
             int face = a.Face;
             if (a.Act == Act.Dive) { turn = face == 1 ? -1.1 : -2.05; push = 5; }
-            else if (a.Act >= Act.Daze || a.Act == Act.Heal || (a.Act >= Act.Fire && a.Act <= Act.Gust))
+            else if (a.Act >= Act.Daze || a.Act == Act.Heal || (a.Act >= Act.Fire && a.Act <= Act.Prism))
             {
                 // Held upright, whichever way it faces; whirled round in the air.
                 bool isWhirling = (a.Act == Act.Cheer && !a.Down) || a.Act == Act.Leap;
@@ -496,6 +664,16 @@ namespace CrabFight
                     c.Line(x, y, turn, -5, 3, 0xff8fd0ff);
                     c.Line(x, y + 1, turn, -3, 1, 0xffe6f6ff);
                     break;
+                case Kind.Decoy:
+                    c.Disc(x, y, 2.6, Canvas.Faint(Show.Body[s.Owner], 0.55));
+                    c.Dot(x, y, 0xddffffff);
+                    break;
+                case Kind.ChainBolt:
+                    c.Disc(x, y, 5, 0x55fff27a);
+                    c.Line(x, y, turn, -10, 3, 0xfffff27a);
+                    c.Line(x, y + 1, turn + 0.25, -7, 2, White);
+                    c.Disc(x, y, 2.2, White);
+                    break;
             }
         }
 
@@ -600,6 +778,28 @@ namespace CrabFight
                 case FxKind.Text:
                     WriteShadowed(f.Words, f.X - Width(f.Words, 1) / 2, y + age * 7, 1, Canvas.Faint(f.Color, left * 2), Canvas.Faint(0xff000000, left));
                     break;
+                case FxKind.ArcBolt:
+                    ArcLightning(f, left);
+                    break;
+            }
+        }
+
+        void ArcLightning(Fx f, double left)
+        {
+            var rng = new Random((int)f.Turn + (int)(f.T / 2));
+            double x0 = f.X, y0 = f.Y + f.Z, x1 = f.X1, y1 = f.Y1 + f.Z1;
+            int segs = 6;
+            double px = x0, py = y0;
+            for (int k = 1; k <= segs; k++)
+            {
+                double u = k / (double)segs;
+                double nx = Mix(x0, x1, u) + (k == segs ? 0 : rng.Next(-6, 7));
+                double ny = Mix(y0, y1, u) + (k == segs ? 0 : rng.Next(-5, 6));
+                double turn = Math.Atan2(ny - py, nx - px), far = Fight.Far(nx - px, ny - py);
+                c.Line(px, py - 1, turn, 0, far, Canvas.Faint(0xffffe660, left * 0.7));
+                c.Line(px, py, turn, 0, far, Canvas.Faint(White, left));
+                c.Line(px, py + 1, turn, 0, far, Canvas.Faint(0xfffff27a, left * 0.7));
+                px = nx; py = ny;
             }
         }
 

@@ -17,7 +17,7 @@ namespace CrabFight
     // kind of Move is worth, and how much dawdling costs.
     public sealed class Lessons
     {
-        public readonly double[] Worth = Enumerable.Repeat(1.0, 17).ToArray();
+        public readonly double[] Worth = Enumerable.Repeat(1.0, Fight.MoveCount).ToArray();
         public double Haste = 1;
         public string Note = "";
     }
@@ -25,14 +25,20 @@ namespace CrabFight
     // How a crab does against the other over many simulated rounds.
     public sealed class Report
     {
-        public double WinRate, Seconds;
-        public readonly double[] Dealt = new double[17], Taken = new double[17], Used = new double[17], RivalUsed = new double[17]; // for each Move, per round
+        public double WinRate, Seconds, RepeatRate, HpDiff, CloseDealt, RangedDealt;
+        public readonly double[] Dealt = new double[Fight.MoveCount], Taken = new double[Fight.MoveCount], Used = new double[Fight.MoveCount], RivalUsed = new double[Fight.MoveCount]; // for each Move, per round
+
+        static bool IsClose(Move m)
+        {
+            return m == Move.Slash || m == Move.Thrust || m == Move.Stomp || m == Move.Smash || m == Move.Gust;
+        }
 
         public static Report Of(School school, int side, int rounds, int threads)
         {
             var report = new Report();
             object gate = new object();
             int won = 0;
+            long repeats = 0, pairs = 0;
             int seed = 5000 + school.Taught;
             School.Spread(rounds, threads, delegate(int n, Mind mind)
             {
@@ -41,9 +47,17 @@ namespace CrabFight
                 {
                     if (f.Winner == side) won++;
                     report.Seconds += f.Tick / 30.0 / rounds;
-                    for (int m = 0; m < 17; m++)
+                    report.HpDiff += (f.Crabs[side].Hp - f.Crabs[1 - side].Hp) / rounds;
+                    if (f.Crabs[side].Attacks > 1)
                     {
-                        report.Dealt[m] += f.Crabs[side].Dealt[m] / rounds;
+                        repeats += f.Crabs[side].Repeats;
+                        pairs += f.Crabs[side].Attacks - 1;
+                    }
+                    for (int m = 0; m < Fight.MoveCount; m++)
+                    {
+                        double dealt = f.Crabs[side].Dealt[m] / rounds;
+                        report.Dealt[m] += dealt;
+                        if (IsClose((Move)m)) report.CloseDealt += dealt; else report.RangedDealt += dealt;
                         report.Taken[m] += f.Crabs[1 - side].Dealt[m] / rounds;
                         report.Used[m] += (f.Crabs[side].Flair >> m & 1) / (double)rounds;
                         report.RivalUsed[m] += (f.Crabs[1 - side].Flair >> m & 1) / (double)rounds;
@@ -51,6 +65,7 @@ namespace CrabFight
                 }
             });
             report.WinRate = won / (double)rounds;
+            report.RepeatRate = pairs > 0 ? (double)repeats / pairs : 0;
             return report;
         }
     }
@@ -104,30 +119,89 @@ namespace CrabFight
         static string Per(double[] v, string format)
         {
             var parts = new List<string>();
-            for (int m = 0; m < 17; m++) if (v[m] > 0.004) parts.Add(((Move)m).ToString().ToLowerInvariant() + " " + v[m].ToString(format, CultureInfo.InvariantCulture));
+            for (int m = 0; m < Fight.MoveCount; m++) if (v[m] > 0.004) parts.Add(((Move)m).ToString().ToLowerInvariant() + " " + v[m].ToString(format, CultureInfo.InvariantCulture));
             return parts.Count == 0 ? "nothing" : string.Join(", ", parts);
+        }
+
+        static string TopMoves(double[] v, int count)
+        {
+            var top = Enumerable.Range(0, Fight.MoveCount).Where(m => v[m] > 0.05).OrderByDescending(m => v[m]).Take(count)
+                .Select(m => ((Move)m).ToString().ToLowerInvariant() + " (" + v[m].ToString("0.0", CultureInfo.InvariantCulture) + ")").ToList();
+            return top.Count == 0 ? "none" : string.Join(", ", top);
+        }
+
+        // Builds a separate, curated system prompt and fight report for each crab,
+        // both focused on winning as often as possible via distinct strategies.
+        public static void BuildPrompt(int side, Report r, string lastPlan, out string system, out string ask)
+        {
+            string name = Show.Names[side], other = Show.Names[1 - side];
+            string commonMoves = "Weapons scale damage by speed (faster = less dmg, slower = heavier dmg): gun (fast burst 0.85/hit), slash (fast 1.1), thrust (med 1.9), bow (med-slow 2.5), smash (slow hammer 4.2), bomb (delayed 4.5); weapons need grab first. "
+                + "Shared 7-magic & spell kit: gravity (3.5s void pull + 3.0 implosion), bolt (chain lightning 2.4 + 0.8s shock + detonates nearby bombs), clones (2 decoys for 5s), meteor (5-6 meteor swarm 3.2/hit + 4s burn craters), chronos (4s 60% enemy slow dome), prism (2s 1.5x projectile/bomb reflect), blink (phantom teleport behind + 0.3s invuln + 1.9 backstab), plus fire (2.3), ice (0.9 + freeze), wall (cover), gust (push/deflect), heal (5s, lost if hit), block (guard). "
+                + "For every move give a weight from 0 (ignore) to 3 (practise hard); 1 is usual. haste is 0 (patient) to 2 (end fights fast). "
+                + "Never put gun, bomb, ice, grab or heal under 1. Avoid mindless spamming; occasional tactical repeats are fine. Weights share one budget: raising some lowers the rest. "
+                + "Your ONLY goal is maximizing " + name + "'s win rate against " + other + " using its own winning strategy. Return only the requested JSON; note is at most six plain words.";
+
+            if (side == 0)
+            {
+                system = "You are the head combat coach for ORANGE, an aggressive rushdown and heavy-ordnance fighter in a 1v1 arena. "
+                    + "ORANGE wins by seizing weapons first (grab), trapping BLUE with gravity well into smash/bomb/meteor swarm, "
+                    + "using phantom blink to bypass walls/chronos and backstab, and overwhelming BLUE with high-burst pressure (fire, gun, bomb, hammer, thrust). "
+                    + "Do NOT copy BLUE's defensive/zoning habits — counter them and finish rounds decisively. " + commonMoves;
+
+                ask = "ORANGE WIN-RATE BRIEF vs BLUE\n"
+                    + "- Record: " + r.WinRate.ToString("0%", CultureInfo.InvariantCulture) + " win rate, avg HP margin " + r.HpDiff.ToString("+0.0;-0.0;0.0", CultureInfo.InvariantCulture) + " (of " + Fight.HpMax + "), round length " + r.Seconds.ToString("0") + "s.\n"
+                    + "- Offense profile: close/melee damage " + r.CloseDealt.ToString("0.0", CultureInfo.InvariantCulture) + "/rd vs ranged/magic " + r.RangedDealt.ToString("0.0", CultureInfo.InvariantCulture) + "/rd. Top killers: " + TopMoves(r.Dealt, 4) + ".\n"
+                    + "- Biggest threats from BLUE to shut down: " + TopMoves(r.Taken, 4) + ".\n"
+                    + "- BLUE's control/defense habits to break: chronos " + r.RivalUsed[(int)Move.Chronos].ToString("0%", CultureInfo.InvariantCulture)
+                    + ", prism " + r.RivalUsed[(int)Move.Prism].ToString("0%", CultureInfo.InvariantCulture)
+                    + ", clones " + r.RivalUsed[(int)Move.Clones].ToString("0%", CultureInfo.InvariantCulture)
+                    + ", wall " + r.RivalUsed[(int)Move.Wall].ToString("0%", CultureInfo.InvariantCulture)
+                    + ", block " + r.RivalUsed[(int)Move.Block].ToString("0%", CultureInfo.InvariantCulture) + ".\n"
+                    + "- ORANGE repeat rate: " + r.RepeatRate.ToString("0%", CultureInfo.InvariantCulture) + ".\n"
+                    + "- Full damage dealt/rd: " + Per(r.Dealt, "0.0") + ".\n"
+                    + "- Full damage taken/rd: " + Per(r.Taken, "0.0") + ".\n"
+                    + "- ORANGE move usage/rd: " + Per(r.Used, "0%") + ".\n"
+                    + "Optimize weights to push ORANGE's win rate as high as possible with aggressive pressure and combo traps.\n"
+                    + (lastPlan == "" ? "This is your first plan for ORANGE." : "Last plan: " + lastPlan);
+            }
+            else
+            {
+                system = "You are the head tactical coach for BLUE, a precision control and counter-fighting specialist in a 1v1 arena. "
+                    + "BLUE wins by controlling tempo with chronos bubble, punishing projectiles with reflector prism, baiting bursts with mirror clones, "
+                    + "interrupting rushes with chain lightning and ice freezes, and punishing openings with bow, guns, bombs and walls. "
+                    + "Do NOT copy ORANGE's reckless rushdown — exploit it and win the tempo and counter-hit battle. " + commonMoves;
+
+                ask = "BLUE WIN-RATE BRIEF vs ORANGE\n"
+                    + "- Record: " + r.WinRate.ToString("0%", CultureInfo.InvariantCulture) + " win rate, avg HP margin " + r.HpDiff.ToString("+0.0;-0.0;0.0", CultureInfo.InvariantCulture) + " (of " + Fight.HpMax + "), round length " + r.Seconds.ToString("0") + "s.\n"
+                    + "- Control profile: ranged/magic damage " + r.RangedDealt.ToString("0.0", CultureInfo.InvariantCulture) + "/rd vs close/melee " + r.CloseDealt.ToString("0.0", CultureInfo.InvariantCulture) + "/rd. Top punishers: " + TopMoves(r.Dealt, 4) + ".\n"
+                    + "- ORANGE's deadliest attacks hurting BLUE: " + TopMoves(r.Taken, 4) + ".\n"
+                    + "- BLUE's tempo/counter uptime: chronos " + r.Used[(int)Move.Chronos].ToString("0%", CultureInfo.InvariantCulture)
+                    + ", prism " + r.Used[(int)Move.Prism].ToString("0%", CultureInfo.InvariantCulture)
+                    + ", clones " + r.Used[(int)Move.Clones].ToString("0%", CultureInfo.InvariantCulture)
+                    + ", block " + r.Used[(int)Move.Block].ToString("0%", CultureInfo.InvariantCulture)
+                    + ", heal " + r.Used[(int)Move.Heal].ToString("0%", CultureInfo.InvariantCulture) + ".\n"
+                    + "- ORANGE's rush/burst habits to counter: gravity " + r.RivalUsed[(int)Move.Gravity].ToString("0%", CultureInfo.InvariantCulture)
+                    + ", blink " + r.RivalUsed[(int)Move.Blink].ToString("0%", CultureInfo.InvariantCulture)
+                    + ", meteor " + r.RivalUsed[(int)Move.Meteor].ToString("0%", CultureInfo.InvariantCulture)
+                    + ", fire " + r.RivalUsed[(int)Move.Fire].ToString("0%", CultureInfo.InvariantCulture)
+                    + ", bomb " + r.RivalUsed[(int)Move.Bomb].ToString("0%", CultureInfo.InvariantCulture) + ".\n"
+                    + "- BLUE repeat rate: " + r.RepeatRate.ToString("0%", CultureInfo.InvariantCulture) + ".\n"
+                    + "- Full damage dealt/rd: " + Per(r.Dealt, "0.0") + ".\n"
+                    + "- Full damage taken/rd: " + Per(r.Taken, "0.0") + ".\n"
+                    + "- BLUE move usage/rd: " + Per(r.Used, "0%") + ".\n"
+                    + "Optimize weights to push BLUE's win rate as high as possible through tempo control, counters, and defense.\n"
+                    + (lastPlan == "" ? "This is your first plan for BLUE." : "Last plan: " + lastPlan);
+            }
         }
 
         // What to practise next, or null when the model cannot be reached.
         public Lessons Plan(int side, Report r)
         {
             if (Model == "") { Trouble = "none, the crabs practise alone"; return null; }
-            string name = Show.Names[side], other = Show.Names[1 - side];
-            string system = "You train a crab for one-on-one fights on an open floor. Its own small brain learns by practice; you decide what practice rewards. "
-                + "Moves: slash and thrust (spear, close), stomp (landing a jump on the other), gun, bow, bomb and smash (hammer) need a weapon picked up first (grab). "
-                + "Magic: fire, ice (freezes), bolt (lightning), meteor (big, slow), gust (pushes, blows shots back), blink (teleport behind), wall (ice wall for cover), heal (five seconds, lost if hit). "
-                + "block is raising a guard. For every move give a weight from 0 (ignore) to 3 (practise hard); 1 is usual. haste is 0 (patient) to 2 (end fights fast). "
-                + "People watch these fights and love variety, above all guns, bombs and ice: never put gun, bomb, ice, grab or heal under 1, and do not put everything on one move. "
-                + "Fights are mostly won by spear hits (slash, thrust) and by blocking theirs, so do not drop those when losing; a winning rival's habits are worth copying. "
-                + "Weights share one budget: raising some lowers the rest. Raise what would beat this rival or is neglected but strong, lower what is overused or fails. Vary your plan if the last one did not help. "
-                + "note is what you call out to the crab: at most six plain words.";
-            string ask = "Your crab is " + name + ". Against " + other + " it wins " + r.WinRate.ToString("0%", CultureInfo.InvariantCulture)
-                + " of rounds; a round lasts " + r.Seconds.ToString("0") + " seconds and each has " + Fight.HpMax + " health.\n"
-                + "Damage it deals per round: " + Per(r.Dealt, "0.0") + ".\nDamage it takes per round: " + Per(r.Taken, "0.0") + ".\n"
-                + "Share of rounds in which it pulls off each move: " + Per(r.Used, "0%") + ".\nThe same for " + other + ": " + Per(r.RivalUsed, "0%") + ".\n"
-                + (history[side] == "" ? "This is your first plan for it." : "Your last plan: " + history[side]);
+            string system, ask;
+            BuildPrompt(side, r, history[side], out system, out ask);
             var number = new Dictionary<string, object> { { "type", "number" }, { "minimum", 0 }, { "maximum", 3 } };
-            string[] moves = Enumerable.Range(0, 17).Select(m => ((Move)m).ToString().ToLowerInvariant()).ToArray();
+            string[] moves = Enumerable.Range(0, Fight.MoveCount).Select(m => ((Move)m).ToString().ToLowerInvariant()).ToArray();
             var schema = new Dictionary<string, object>
             {
                 { "type", "object" },
@@ -154,7 +228,7 @@ namespace CrabFight
                 };
                 var reply = (IDictionary<string, object>)Json.Read(Ask("/api/chat", Json.Write(body), 180));
                 Lessons plan = Read((string)((IDictionary<string, object>)reply["message"])["content"]);
-                history[side] = "note \"" + plan.Note + "\", weights " + string.Join(", ", Enumerable.Range(0, 17).Select(m => moves[m] + " " + plan.Worth[m].ToString("0.#", CultureInfo.InvariantCulture)))
+                history[side] = "note \"" + plan.Note + "\", weights " + string.Join(", ", Enumerable.Range(0, Fight.MoveCount).Select(m => moves[m] + " " + plan.Worth[m].ToString("0.#", CultureInfo.InvariantCulture)))
                     + ". Win rate before it: " + r.WinRate.ToString("0%", CultureInfo.InvariantCulture) + ".";
                 InUse = model;
                 Trouble = null;
@@ -174,7 +248,7 @@ namespace CrabFight
             var answer = (IDictionary<string, object>)Json.Read(text);
             var weights = (IDictionary<string, object>)answer["weights"];
             var plan = new Lessons { Haste = Bound(answer["haste"], 2) };
-            for (int m = 0; m < 17; m++)
+            for (int m = 0; m < Fight.MoveCount; m++)
             {
                 object v;
                 if (weights.TryGetValue(((Move)m).ToString().ToLowerInvariant(), out v)) plan.Worth[m] = Bound(v, 3);

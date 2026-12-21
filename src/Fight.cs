@@ -13,26 +13,52 @@ namespace CrabFight
     // the app's cutscenes use it.
     public enum Act
     {
-        Free, Rise, Fall, Thrust, Guard, Dash, Hurt, Shoot, Smash, Bow, Lob, Fire, Ice, Bolt, Wall, Meteor, Gust, Heal,
-        Frozen, Land, Enter, Ko, Daze, Leap, Dive, Cheer, Exit
+        Free, Rise, Fall, Thrust, Guard, Dash, Hurt, Shoot, Smash, Bow, Lob,
+        Fire, Ice, Bolt, Wall, Meteor, Gust, Gravity, Clones, Chronos, Prism,
+        Heal, Frozen, Shock, Land, Enter, Ko, Daze, Leap, Dive, Cheer, Exit
     }
 
     // A crab with no weapon picked up fights with its spear.
     public enum Gear { Spear, Gun, Shield, Hammer, Bow, Bomb }
 
     // Things in flight. Mark and Meteor are places about to be struck from above.
-    public enum Kind { None, Bullet, Arrow, Bomb, Fireball, Icicle, Mark, Meteor }
+    public enum Kind { None, Bullet, Arrow, Bomb, Fireball, Icicle, Decoy, ChainBolt, Mark, Meteor }
 
     // What a brain can choose to do, besides which way to move.
-    public enum Do { Nothing, Jump, Guard, Light, Heavy, Dash, Fire, Ice, Bolt, Blink, Wall, Meteor, Gust, Heal }
+    public enum Do
+    {
+        Nothing, Jump, Guard, Light, Heavy, Dash, Fire, Ice, Bolt, Blink, Wall, Meteor, Gust, Heal,
+        Gravity, Clones, Chronos, Prism
+    }
 
     // The kinds of blow, and the other things that make a fight worth watching.
-    public enum Move { Slash, Thrust, Stomp, Gun, Smash, Bow, Bomb, Fire, Ice, Bolt, Meteor, Gust, Block, Grab, Blink, Wall, Heal }
+    public enum Move
+    {
+        Slash, Thrust, Stomp, Gun, Smash, Bow, Bomb, Fire, Ice, Bolt, Meteor, Gust, Block, Grab, Blink, Wall, Heal,
+        Gravity, Clones, Chronos, Prism
+    }
 
     public enum Ev
     {
         Hit, Block, Slash, Slam, Jump, Dash, Shot, Explode, Bolt, Blink, Freeze, Grab, Clash, Break, Cast, Fizzle, Landed,
-        Wall, WallHit, WallGone, Gust, Healed
+        Wall, WallHit, WallGone, Gust, Healed,
+        VoidWell, VoidBoom, ChainArc, Shock, CloneSpawn, ClonePop, Chronos, Reflect, Backstab, Burn
+    }
+
+    public enum ZoneKind { None, Gravity, Burn, Chronos }
+
+    public struct Zone
+    {
+        public ZoneKind Kind;
+        public double X, Y, Radius, Force;
+        public int Owner, Age, Life;
+    }
+
+    public struct Decoy
+    {
+        public bool Alive;
+        public double X, Y, Z, Vx, Vy;
+        public int Owner, Age, Life, Face, ShootWait;
     }
 
     public struct Event
@@ -58,23 +84,35 @@ namespace CrabFight
 
     public sealed class Crab
     {
-        public double X, Y, Z, Vx, Vy, Vz, Hp, Mana, Force;
+        public double X, Y, Z, Vx, Vy, Vz, Hp, Mana, Force, SwarmForce;
         public double Ax, Ay; // which way it is aiming, a step one long
-        public int Face, T, Uses, DashWait, GuardWait, CastWait, HealWait, Safe, Hits, IceSafe;
+        public int Face, T, Uses, DashWait, GuardWait, CastWait, HealWait, Safe, Hits, IceSafe, ShockSafe, PrismTicks, PrismFlash, SwarmTicks, SwarmLeft, SlowPhase;
         public Act Act;
         public Gear Gear;
-        public bool Chain;
+        public bool Chain, Slowed;
         public int Flair; // a bit for every kind of Move it has pulled off this round
-        public readonly double[] Fresh = new double[17], Dealt = new double[17]; // for each Move: how rested it is, and the harm it has done
+        public int LastMove, PrevMove, Streak, Repeats, Attacks;
+        public readonly double[] Fresh = new double[Fight.MoveCount], Dealt = new double[Fight.MoveCount]; // for each Move: how rested it is, and the harm it has done
 
         public bool Down { get { return Z <= 0; } }
 
         public void Begin(Act act) { Act = act; T = 0; Chain = false; }
 
+        public void NoteMove(Move move)
+        {
+            int m = (int)move;
+            if (Attacks > 0 && LastMove == m) { Repeats++; Streak++; }
+            else Streak = 1;
+            PrevMove = LastMove;
+            LastMove = m;
+            Attacks++;
+        }
+
         // The same move over and over grows weak, until it has had a rest.
         public void Attack(Act act, Move move)
         {
             Begin(act);
+            NoteMove(move);
             Force = 0.3 + 0.7 * Fresh[(int)move];
             Fresh[(int)move] *= 0.45;
         }
@@ -85,9 +123,11 @@ namespace CrabFight
         {
             X = x; Y = y; Z = z; Face = face; Ax = face; Ay = 0;
             Vx = Vy = Vz = 0;
-            Hp = Fight.HpMax; Mana = 50; Force = 1;
-            T = Uses = DashWait = GuardWait = CastWait = HealWait = Safe = Hits = IceSafe = Flair = 0;
-            Act = Act.Enter; Gear = Gear.Spear; Chain = false;
+            Hp = Fight.HpMax; Mana = 50; Force = 1; SwarmForce = 1;
+            T = Uses = DashWait = GuardWait = CastWait = HealWait = Safe = Hits = IceSafe = ShockSafe = PrismTicks = PrismFlash = SwarmTicks = SwarmLeft = SlowPhase = Flair = 0;
+            LastMove = PrevMove = -1;
+            Streak = Repeats = Attacks = 0;
+            Act = Act.Enter; Gear = Gear.Spear; Chain = Slowed = false;
             for (int k = 0; k < Fresh.Length; k++) { Fresh[k] = 1; Dealt[k] = 0; }
         }
 
@@ -96,21 +136,26 @@ namespace CrabFight
 
     public sealed class Fight
     {
+        public const int MoveCount = 21;
         public const double HpMax = 24, ManaMax = 100, SoakShield = 0.99, SoakWeapon = 0.60, Gravity = 0.22;
-        public const double CostFire = 35, CostIce = 26, CostBolt = 40, CostBlink = 20, CostWall = 28, CostMeteor = 55, CostGust = 18, CostHeal = 20;
+        public const double CostFire = 35, CostIce = 26, CostBolt = 38, CostBlink = 28, CostWall = 28, CostMeteor = 58, CostGust = 18, CostHeal = 20;
+        public const double CostGravity = 42, CostClones = 30, CostChronos = 32, CostPrism = 24;
         public const int HealTicks = 150;     // five seconds, if nobody interrupts
         public const double HealAll = 9;      // health a whole heal gives back
         public const int SuddenDeath = 1800;  // from here on both bleed until one falls
         public const int ThinkEvery = 3;      // ticks between decisions
         public const int WallLife = 240;
+        public const int GravityLife = 105, BurnLife = 120, ChronosLife = 120, CloneLife = 150, PrismLife = 60, ShockTicks = 24;
         const double WallThick = 7, WallHalf = 18;
         static readonly int[] UsesOf = { 0, 9, 8, 3, 5, 3 };
         // What drops, guns, bombs and hammers twice as often as the rest.
         static readonly Gear[] Drops = { Gear.Gun, Gear.Gun, Gear.Bomb, Gear.Bomb, Gear.Shield, Gear.Hammer, Gear.Hammer, Gear.Bow };
 
         public readonly Crab[] Crabs = { new Crab(), new Crab() };
-        public readonly Shot[] Shots = new Shot[24];
+        public readonly Shot[] Shots = new Shot[32];
         public readonly IceWall[] Walls = new IceWall[6];
+        public readonly Zone[] Zones = new Zone[14];
+        public readonly Decoy[] Decoys = new Decoy[6];
         public readonly List<Event> Events; // null in practice, where nobody looks
         public double W, H, ItemX, ItemY, ItemZ;
         public Gear Item;
@@ -136,6 +181,8 @@ namespace CrabFight
             Crabs[1].Reset(w * 0.7, h * 0.45, h * 0.6, -1);
             Array.Clear(Shots, 0, Shots.Length);
             Array.Clear(Walls, 0, Walls.Length);
+            Array.Clear(Zones, 0, Zones.Length);
+            Array.Clear(Decoys, 0, Decoys.Length);
             Item = Gear.Spear;
             ItemT = Tick = 0;
             NextDrop = 70;
@@ -168,6 +215,73 @@ namespace CrabFight
                 if (Shots[k].Kind != Kind.None) continue;
                 Shots[k] = new Shot { Kind = kind, X = x, Y = y, Z = z, Vx = vx, Vy = vy, Vz = vz, Owner = owner, Force = force };
                 return;
+            }
+        }
+
+        public void SpawnZone(ZoneKind kind, double x, double y, double radius, int life, int owner, double force)
+        {
+            int spot = 0;
+            for (int k = 0; k < Zones.Length; k++)
+            {
+                if (Zones[k].Kind == ZoneKind.None) { spot = k; break; }
+                if (Zones[k].Age > Zones[spot].Age) spot = k;
+            }
+            Zones[spot] = new Zone { Kind = kind, X = ClampX(x), Y = ClampY(y), Radius = radius, Life = life, Owner = owner, Force = force };
+        }
+
+        void SpawnClones(int i)
+        {
+            Crab me = Crabs[i];
+            int placed = 0;
+            for (int k = 0; k < Decoys.Length && placed < 2; k++)
+            {
+                if (Decoys[k].Alive && Decoys[k].Owner != i) continue;
+                double ang = (placed == 0 ? 1.2 : -1.2) + Math.Atan2(me.Ay, me.Ax);
+                double nx = ClampX(me.X + Math.Cos(ang) * 18), ny = ClampY(me.Y + Math.Sin(ang) * 14);
+                Decoys[k] = new Decoy
+                {
+                    Alive = true, Owner = i, Life = CloneLife, Face = me.Face, ShootWait = 24 + placed * 18,
+                    X = nx, Y = ny, Z = me.Z, Vx = Math.Cos(ang) * 2.2, Vy = Math.Sin(ang) * 2.2
+                };
+                placed++;
+            }
+            Emit(Ev.CloneSpawn, me.X, me.Y, me.Z + 4, 0, 0, 0, i);
+            me.Show(Move.Clones);
+        }
+
+        void PopDecoy(int k)
+        {
+            Decoy d = Decoys[k];
+            if (!d.Alive) return;
+            Decoys[k].Alive = false;
+            Emit(Ev.ClonePop, d.X, d.Y, d.Z + 4, 0, 0, 0, d.Owner);
+        }
+
+        bool InsideChronos(double x, double y, int victimOwner)
+        {
+            for (int k = 0; k < Zones.Length; k++)
+            {
+                Zone z = Zones[k];
+                if (z.Kind != ZoneKind.Chronos || z.Owner == victimOwner) continue;
+                if (Far(x - z.X, y - z.Y) < z.Radius) return true;
+            }
+            return false;
+        }
+
+        // Light burn DoT without launching the victim into full hitstun.
+        void BurnTick(int i, double power, int owner)
+        {
+            Crab v = Crabs[i];
+            if (v.Safe > 0 || v.Act >= Act.Enter || v.Hp <= 0) return;
+            double loss = Math.Min(v.Hp, power);
+            v.Hp -= loss;
+            if (owner != i) Crabs[owner].Dealt[(int)Move.Meteor] += loss;
+            Emit(Ev.Burn, v.X, v.Y, v.Z + 4, loss, 0, 0, i);
+            if (v.Hp <= 0 && Winner < 0)
+            {
+                v.Hp = 0;
+                v.Begin(Act.Ko);
+                Winner = 1 - i;
             }
         }
 
@@ -304,6 +418,10 @@ namespace CrabFight
         void Melee(int i, double reach, double power, Move move)
         {
             Crab me = Crabs[i], foe = Crabs[1 - i];
+            // Melee swings shatter enemy mirror clones in reach.
+            for (int k = 0; k < Decoys.Length; k++)
+                if (Decoys[k].Alive && Decoys[k].Owner != i && Far(Decoys[k].X - me.X, Decoys[k].Y - me.Y) < reach + 4)
+                    PopDecoy(k);
             double dx = foe.X - me.X, dy = foe.Y - me.Y, far = Far(dx, dy), blade = Math.Min(reach, far);
             int wall = WallBetween(me.X, me.Y, me.X + me.Ax * blade, me.Y + me.Ay * blade);
             if (wall >= 0) { HitWall(wall, power * 1.4); return; }
@@ -322,6 +440,36 @@ namespace CrabFight
                 return;
             }
             if (Hurt(1 - i, power * me.Force, me.Ax, me.Ay, false, move)) me.Chain = true;
+        }
+
+        // Chain lightning arcs to nearby bombs (detonating them), walls, and decoys.
+        void ChainArcFrom(double x, double y, int owner, double force)
+        {
+            const double reach = 58;
+            for (int k = 0; k < Shots.Length; k++)
+            {
+                Shot s = Shots[k];
+                if (s.Kind != Kind.Bomb) continue;
+                if (Far(s.X - x, s.Y - y) > reach) continue;
+                Emit(Ev.ChainArc, x, y, 5, s.X, s.Y, s.Z + 3, owner);
+                Shots[k].Kind = Kind.None;
+                Explode(s.X, s.Y, s.Z, 26, 4.5 * Math.Max(0.7, force), owner, Move.Bolt);
+            }
+            for (int k = 0; k < Decoys.Length; k++)
+            {
+                if (!Decoys[k].Alive || Decoys[k].Owner == owner) continue;
+                if (Far(Decoys[k].X - x, Decoys[k].Y - y) > reach) continue;
+                Emit(Ev.ChainArc, x, y, 5, Decoys[k].X, Decoys[k].Y, Decoys[k].Z + 4, owner);
+                PopDecoy(k);
+            }
+            for (int k = 0; k < Walls.Length; k++)
+            {
+                if (Walls[k].Hp <= 0) continue;
+                double wx = (Walls[k].X0 + Walls[k].X1) / 2, wy = (Walls[k].Y0 + Walls[k].Y1) / 2;
+                if (Far(wx - x, wy - y) > reach) continue;
+                Emit(Ev.ChainArc, x, y, 5, wx, wy, 6, owner);
+                HitWall(k, 2.2);
+            }
         }
 
         // ---- choices --------------------------------------------------------
@@ -379,25 +527,45 @@ namespace CrabFight
                 case Do.Wall: Cast(me, Act.Wall, Move.Wall, CostWall); break;
                 case Do.Meteor: Cast(me, Act.Meteor, Move.Meteor, CostMeteor); break;
                 case Do.Gust: Cast(me, Act.Gust, Move.Gust, CostGust); break;
+                case Do.Gravity: Cast(me, Act.Gravity, Move.Gravity, CostGravity); break;
+                case Do.Clones: Cast(me, Act.Clones, Move.Clones, CostClones); break;
+                case Do.Chronos: Cast(me, Act.Chronos, Move.Chronos, CostChronos); break;
+                case Do.Prism: Cast(me, Act.Prism, Move.Prism, CostPrism); break;
                 case Do.Heal:
                     if (me.HealWait > 0 || !me.Down || me.Hp > HpMax - 3 || me.Mana < CostHeal) break;
                     me.HealWait = 540;
                     me.Mana -= CostHeal;
+                    me.NoteMove(Move.Heal);
                     me.Begin(Act.Heal);
                     break;
                 case Do.Blink:
                     if (me.CastWait > 0 || me.Mana < CostBlink) break;
                     me.Mana -= CostBlink;
-                    me.CastWait = 30;
+                    me.CastWait = 32;
+                    double blinkForce = 0.3 + 0.7 * me.Fresh[(int)Move.Blink];
+                    me.Fresh[(int)Move.Blink] *= 0.45;
+                    me.NoteMove(Move.Blink);
                     me.Show(Move.Blink);
+                    me.Safe = Math.Max(me.Safe, 9); // 0.3s invulnerability during phantom blink
                     Emit(Ev.Blink, me.X, me.Y, me.Z, 0, 0, 0, i);
-                    // Toward: to just behind the other. Away: well clear of it.
-                    double jump = on >= 0 ? Far(foe.X - me.X, foe.Y - me.Y) + 17 : -75;
+                    double dist = Far(foe.X - me.X, foe.Y - me.Y), maxJump = W * 0.5;
+                    double jump = on >= 0 ? Math.Min(maxJump, dist + 17) : -Math.Min(maxJump, 75);
                     me.X = ClampX(me.X + me.Ax * jump);
                     me.Y = ClampY(me.Y + me.Ay * jump);
                     me.Z = me.Vx = me.Vy = me.Vz = 0;
                     Aim(me, foe);
                     Emit(Ev.Blink, me.X, me.Y, 0, 1, 0, 0, i);
+                    // Phantom Blink ambush: instant backstab slash with high knockback if behind the foe.
+                    if (on >= 0 && Far(foe.X - me.X, foe.Y - me.Y) < 30 && Math.Abs(foe.Z - me.Z) < 16)
+                    {
+                        Emit(Ev.Backstab, foe.X, foe.Y, foe.Z + 5, me.Ax, me.Ay, 0, i);
+                        if (Hurt(1 - i, 1.9 * blinkForce, me.Ax, me.Ay, false, Move.Blink))
+                        {
+                            foe.Vx = me.Ax * 4.4;
+                            foe.Vy = me.Ay * 4.4;
+                            foe.Vz = Math.Max(foe.Vz, 2.2);
+                        }
+                    }
                     me.Begin(Act.Land);
                     break;
             }
@@ -436,7 +604,8 @@ namespace CrabFight
                     if (t == hitAt - 1 && act != Act.Thrust) Emit(Ev.Slash, me.X, me.Y, me.Z + 4, act == Act.Rise ? 1 : -1, me.Ax, me.Ay, i);
                     if (t == hitAt)
                     {
-                        if (act == Act.Thrust) Melee(i, 29, 1.8, Move.Thrust); else Melee(i, 23, 1, Move.Slash);
+                        // Spear: fast slash (1.1), slower thrust (1.9).
+                        if (act == Act.Thrust) Melee(i, 29, 1.9, Move.Thrust); else Melee(i, 23, 1.1, Move.Slash);
                         if (me.Act != act) return;
                     }
                     if (me.Chain && t >= hitAt + 3 && what == Do.Light && act != Act.Thrust)
@@ -469,6 +638,10 @@ namespace CrabFight
                         me.Begin(Act.Free);
                     }
                     break;
+                case Act.Shock:
+                    me.Vx *= 0.6; me.Vy *= 0.6;
+                    if (t > ShockTicks) me.Begin(Act.Free);
+                    break;
                 case Act.Land:
                     if (me.Down) Slow(me, 0.6);
                     if (t > 5 && me.Down) me.Begin(Act.Free);
@@ -494,7 +667,8 @@ namespace CrabFight
                     if (t == 12)
                     {
                         Emit(Ev.Slam, me.X + me.Ax * 14, me.Y + me.Ay * 14, 0, 2, 0, 0, i);
-                        Melee(i, 27, 3.5, Move.Smash);
+                        // Slow heavy hammer slam: highest melee burst (4.2).
+                        Melee(i, 27, 4.2, Move.Smash);
                         me.UseUp();
                         if (me.Act != act) return;
                     }
@@ -531,11 +705,19 @@ namespace CrabFight
                 case Act.Wall:
                 case Act.Meteor:
                 case Act.Gust:
+                case Act.Gravity:
+                case Act.Clones:
+                case Act.Chronos:
+                case Act.Prism:
                     Aim(me, foe);
                     if (me.Down) Slow(me, 0.7);
+                    int castAt = act == Act.Gust ? 6 : act == Act.Prism ? 7 : act == Act.Clones ? 8
+                        : act == Act.Gravity ? 12 : act == Act.Meteor ? 14 : 10;
+                    int castEnd = act == Act.Prism ? 14 : act == Act.Clones ? 15 : act == Act.Gravity ? 20
+                        : act == Act.Meteor ? 22 : 17;
                     if (t == 1) Emit(Ev.Cast, me.X, me.Y, me.Z, (int)act, 0, 0, i);
-                    if (t == (act == Act.Gust ? 6 : 10)) Release(i, act);
-                    if (t > 17) me.Begin(Act.Free);
+                    if (t == castAt) Release(i, act);
+                    if (t > castEnd) me.Begin(Act.Free);
                     break;
                 case Act.Heal:
                     // Slow, and lost to the first blow that lands.
@@ -568,13 +750,43 @@ namespace CrabFight
                     }
                     break;
                 case Act.Bolt:
-                    Spawn(Kind.Mark, ClampX(foe.X + foe.Vx * 6), ClampY(foe.Y + foe.Vy * 6), 0, 0, 0, 0, i, me.Force);
+                    // Chain Lightning: fast semi-homing storm bolt.
+                    Spawn(Kind.ChainBolt, me.X + me.Ax * 10, me.Y + me.Ay * 10, me.Z + 5, me.Ax * 7.8, me.Ay * 7.8, 0, i, me.Force);
+                    Emit(Ev.ChainArc, me.X + me.Ax * 10, me.Y + me.Ay * 10, me.Z + 5, me.X + me.Ax * 26, me.Y + me.Ay * 26, me.Z + 5, i);
                     break;
                 case Act.Meteor:
-                    Spawn(Kind.Meteor, ClampX(foe.X + foe.Vx * 9), ClampY(foe.Y + foe.Vy * 9), 0, 0, 0, 0, i, me.Force);
+                    // Meteor Swarm: 1st meteor right away, then 5 more over 3 seconds (90 ticks).
+                    Spawn(Kind.Meteor, ClampX(foe.X + foe.Vx * 6), ClampY(foe.Y + foe.Vy * 6), 0, 0, 0, 0, i, me.Force);
+                    me.SwarmLeft = 5;
+                    me.SwarmTicks = 15;
+                    me.SwarmForce = me.Force;
                     break;
                 case Act.Wall:
                     Raise(i);
+                    break;
+                case Act.Gravity:
+                    // Gravity Well: localized black hole lasting 3.5s, pulling enemy, shots & crates, then imploding.
+                    double gx = ClampX(foe.X * 0.75 + me.X * 0.25), gy = ClampY(foe.Y * 0.75 + me.Y * 0.25);
+                    SpawnZone(ZoneKind.Gravity, gx, gy, 68, GravityLife, i, me.Force);
+                    Emit(Ev.VoidWell, gx, gy, 0, 68, 0, 0, i);
+                    me.Show(Move.Gravity);
+                    break;
+                case Act.Clones:
+                    SpawnClones(i);
+                    break;
+                case Act.Chronos:
+                    // Chronos Bubble: 4s time-slow dome slowing opponent & their shots by 60%.
+                    double cx = ClampX(me.X + me.Ax * 28), cy = ClampY(me.Y + me.Ay * 28);
+                    SpawnZone(ZoneKind.Chronos, cx, cy, 56, ChronosLife, i, me.Force);
+                    Emit(Ev.Chronos, cx, cy, 0, 56, 0, 0, i);
+                    me.Show(Move.Chronos);
+                    break;
+                case Act.Prism:
+                    // Reflector Prism: 2s geometric shield reflecting enemy projectiles & bombs at 1.5x speed & dmg.
+                    me.PrismTicks = PrismLife;
+                    me.PrismFlash = 6;
+                    Emit(Ev.Reflect, me.X, me.Y, me.Z + 5, 0, 0, 0, i);
+                    me.Show(Move.Prism);
                     break;
                 case Act.Gust:
                     Emit(Ev.Gust, me.X, me.Y, me.Z + 4, me.Ax, me.Ay, 0, i);
@@ -589,7 +801,7 @@ namespace CrabFight
                         Shots[k].Age = 0;
                     }
                     if (Far(foe.X - me.X, foe.Y - me.Y) > 50 || WallBetween(me.X, me.Y, foe.X, foe.Y) >= 0) break;
-                    if (!Hurt(1 - i, 0.4 * me.Force, me.Ax, me.Ay, false, Move.Gust)) break;
+                    if (!Hurt(1 - i, 0.5 * me.Force, me.Ax, me.Ay, false, Move.Gust)) break;
                     foe.Vx = me.Ax * 5;
                     foe.Vy = me.Ay * 5;
                     break;
@@ -597,6 +809,112 @@ namespace CrabFight
         }
 
         // ---- what moves by itself -------------------------------------------
+
+        void MoveZones()
+        {
+            for (int k = 0; k < Zones.Length; k++)
+            {
+                Zone z = Zones[k];
+                if (z.Kind == ZoneKind.None) continue;
+                z.Age++;
+                if (z.Kind == ZoneKind.Gravity)
+                {
+                    // Pull opponent toward vortex center.
+                    Crab foe = Crabs[1 - z.Owner];
+                    if (foe.Act < Act.Enter)
+                    {
+                        double dx = z.X - foe.X, dy = z.Y - foe.Y, far = Far(dx, dy);
+                        if (far > 4 && far < z.Radius)
+                        {
+                            double pull = (1 - far / z.Radius) * (foe.Act == Act.Dash ? 0.5 : 1.55);
+                            foe.X = ClampX(foe.X + dx / far * pull);
+                            foe.Y = ClampY(foe.Y + dy / far * pull);
+                            if (foe.Z > 0) foe.Vz -= 0.14;
+                        }
+                    }
+                    // Pull nearby projectiles & bombs into the gravity well.
+                    for (int s = 0; s < Shots.Length; s++)
+                    {
+                        if (Shots[s].Kind == Kind.None || Shots[s].Kind >= Kind.Mark) continue;
+                        double dx = z.X - Shots[s].X, dy = z.Y - Shots[s].Y, far = Far(dx, dy);
+                        if (far > 3 && far < z.Radius)
+                        {
+                            double pull = 0.65 * (1 - far / z.Radius);
+                            Shots[s].Vx += dx / far * pull;
+                            Shots[s].Vy += dy / far * pull;
+                        }
+                    }
+                    // Pull parachute weapon drop toward the well!
+                    if (Item != Gear.Spear)
+                    {
+                        double dx = z.X - ItemX, dy = z.Y - ItemY, far = Far(dx, dy);
+                        if (far > 3 && far < z.Radius * 1.15)
+                        {
+                            double pull = 1.1 * (1 - far / (z.Radius * 1.15));
+                            ItemX = ClampX(ItemX + dx / far * pull);
+                            ItemY = ClampY(ItemY + dy / far * pull);
+                        }
+                    }
+                    if (z.Age >= z.Life)
+                    {
+                        z.Kind = ZoneKind.None;
+                        Zones[k] = z;
+                        Emit(Ev.VoidBoom, z.X, z.Y, 0, 30, z.Force, 0, z.Owner);
+                        Explode(z.X, z.Y, 0, 30, 3.0 * z.Force, z.Owner, Move.Gravity);
+                        continue;
+                    }
+                }
+                else if (z.Kind == ZoneKind.Burn)
+                {
+                    if (z.Age % 15 == 0)
+                    {
+                        for (int i = 0; i < 2; i++)
+                        {
+                            Crab c = Crabs[i];
+                            if (c.Z < 10 && Far(c.X - z.X, c.Y - z.Y) < z.Radius)
+                                BurnTick(i, i == z.Owner ? 0.12 : 0.35, z.Owner);
+                        }
+                    }
+                    if (z.Age >= z.Life) { z.Kind = ZoneKind.None; Zones[k] = z; continue; }
+                }
+                else if (z.Kind == ZoneKind.Chronos)
+                {
+                    if (z.Age >= z.Life) { z.Kind = ZoneKind.None; Zones[k] = z; continue; }
+                }
+                Zones[k] = z;
+            }
+        }
+
+        void MoveDecoys()
+        {
+            for (int k = 0; k < Decoys.Length; k++)
+            {
+                Decoy d = Decoys[k];
+                if (!d.Alive) continue;
+                d.Age++;
+                if (d.Age >= d.Life) { PopDecoy(k); continue; }
+                Crab foe = Crabs[1 - d.Owner];
+                double dx = foe.X - d.X, dy = foe.Y - d.Y, far = Math.Max(1, Far(dx, dy));
+                if (d.Age % 18 == 0)
+                {
+                    // Erratic flight orbiting around the fight.
+                    double ang = Math.Atan2(dy, dx) + (Rnd() - 0.5) * 2.4;
+                    d.Vx = Math.Cos(ang) * 2.6;
+                    d.Vy = Math.Sin(ang) * 2.2;
+                }
+                d.X = ClampX(d.X + d.Vx);
+                d.Y = ClampY(d.Y + d.Vy);
+                if (d.X <= 9 || d.X >= W - 9) d.Vx = -d.Vx;
+                if (d.Y <= 4 || d.Y >= H - 17) d.Vy = -d.Vy;
+                d.Face = dx >= 0 ? 1 : -1;
+                if (--d.ShootWait <= 0 && far < 170)
+                {
+                    d.ShootWait = 34 + (int)(Rnd() * 18);
+                    Spawn(Kind.Decoy, d.X + dx / far * 8, d.Y + dy / far * 8, d.Z + 5, dx / far * 6.5, dy / far * 6.5, 0, d.Owner, 1);
+                }
+                Decoys[k] = d;
+            }
+        }
 
         void MoveShots()
         {
@@ -614,18 +932,71 @@ namespace CrabFight
                     if (isNow) s.Kind = Kind.None;
                     Shots[k] = s;
                     if (!isNow) continue;
-                    if (!isBolt) { Explode(s.X, s.Y, 0, 26, 3.6 * s.Force, s.Owner, Move.Meteor); continue; }
+                    if (!isBolt)
+                    {
+                        Explode(s.X, s.Y, 0, 24, 3.2 * s.Force, s.Owner, Move.Meteor);
+                        SpawnZone(ZoneKind.Burn, s.X, s.Y, 18, BurnLife, s.Owner, s.Force);
+                        continue;
+                    }
                     Emit(Ev.Bolt, s.X, s.Y, 0, 0, 0, 0, s.Owner);
                     double dx = foe.X - s.X, dy = foe.Y - s.Y, far = Far(dx, dy);
-                    if (far < 13) Hurt(i, 3.2 * s.Force, far > 0.5 ? dx / far : 1, far > 0.5 ? dy / far : 0, true, Move.Bolt);
+                    if (far < 13) Hurt(i, 2.4 * s.Force, far > 0.5 ? dx / far : 1, far > 0.5 ? dy / far : 0, true, Move.Bolt);
                     continue;
                 }
+                // Semi-homing steering for Chain Lightning.
+                if (s.Kind == Kind.ChainBolt && foe.Act < Act.Enter)
+                {
+                    double tx = foe.X - s.X, ty = foe.Y - s.Y, tf = Math.Max(1, Far(tx, ty));
+                    double sp = Math.Max(4, Far(s.Vx, s.Vy));
+                    s.Vx = s.Vx * 0.86 + (tx / tf) * sp * 0.14;
+                    s.Vy = s.Vy * 0.86 + (ty / tf) * sp * 0.14;
+                }
+                // Chronos Bubble slows enemy projectiles by 60%.
+                double timeScale = InsideChronos(s.X, s.Y, s.Owner) ? 0.4 : 1.0;
                 double oldX = s.X, oldY = s.Y;
-                s.X += s.Vx;
-                s.Y += s.Vy;
-                if (s.Kind == Kind.Arrow) s.Vz -= 0.06;
-                if (s.Kind == Kind.Bomb) s.Vz -= 0.16;
-                s.Z += s.Vz;
+                s.X += s.Vx * timeScale;
+                s.Y += s.Vy * timeScale;
+                if (s.Kind == Kind.Arrow) s.Vz -= 0.06 * timeScale;
+                if (s.Kind == Kind.Bomb) s.Vz -= 0.16 * timeScale;
+                s.Z += s.Vz * timeScale;
+
+                // Reflector Prism: reflects enemy projectiles & bombs back at 1.5x speed and damage!
+                if (foe.PrismTicks > 0 && foe.Act < Act.Enter && Far(s.X - foe.X, s.Y - foe.Y) < 15 && Math.Abs(s.Z - foe.Z - 4) < 13)
+                {
+                    Crab caster = Crabs[s.Owner];
+                    double rdx = caster.X - s.X, rdy = caster.Y - s.Y, rfar = Math.Max(1, Far(rdx, rdy));
+                    double sp = Math.Max(5.5, Far(s.Vx, s.Vy)) * 1.5;
+                    s.Owner = i;
+                    s.Vx = rdx / rfar * sp;
+                    s.Vy = rdy / rfar * sp;
+                    if (s.Kind == Kind.Bomb) s.Vz = Math.Max(1.6, Math.Abs(s.Vz));
+                    s.Force = Math.Min(3.0, s.Force * 1.5);
+                    s.Age = 0;
+                    foe.PrismFlash = 10;
+                    foe.Show(Move.Prism);
+                    Emit(Ev.Reflect, foe.X, foe.Y, foe.Z + 5, s.Vx, s.Vy, 0, i);
+                    Shots[k] = s;
+                    continue;
+                }
+
+                // Decoys intercept enemy non-bomb shots and shatter in 1 hit!
+                if (s.Kind != Kind.Bomb)
+                {
+                    bool hitDecoy = false;
+                    for (int d = 0; d < Decoys.Length; d++)
+                    {
+                        if (!Decoys[d].Alive || Decoys[d].Owner == s.Owner) continue;
+                        if (Far(s.X - Decoys[d].X, s.Y - Decoys[d].Y) < 9 && Math.Abs(s.Z - Decoys[d].Z - 4) < 9)
+                        {
+                            PopDecoy(d);
+                            if (s.Kind == Kind.ChainBolt) ChainArcFrom(s.X, s.Y, s.Owner, s.Force);
+                            hitDecoy = true;
+                            break;
+                        }
+                    }
+                    if (hitDecoy) { s.Kind = Kind.None; Shots[k] = s; continue; }
+                }
+
                 bool isOut = s.X < 1 || s.X > W - 1 || s.Y < 1 || s.Y > H - 1;
                 int wall = s.Z < 13 ? WallBetween(oldX, oldY, s.X, s.Y) : -1;
                 if (s.Kind == Kind.Bomb)
@@ -642,14 +1013,15 @@ namespace CrabFight
                     bool isNow = s.Age > 40 || (s.Age > 3 && canHit && Far(s.X - foe.X, s.Y - foe.Y) < 10 && Math.Abs(s.Z - foe.Z - 4) < 10);
                     if (isNow) s.Kind = Kind.None;
                     Shots[k] = s;
-                    if (isNow) Explode(s.X, s.Y, s.Z, 25, 4 * s.Force, s.Owner, Move.Bomb);
+                    // Delayed explosive bomb: highest weapon burst (4.5).
+                    if (isNow) Explode(s.X, s.Y, s.Z, 25, 4.5 * s.Force, s.Owner, Move.Bomb);
                     continue;
                 }
                 // Three looks a tick, so that nothing fast skips over a crab.
                 bool isHit = false;
                 for (int look = 1; look <= 3 && !isHit && canHit; look++)
                 {
-                    double x = oldX + s.Vx * look / 3, y = oldY + s.Vy * look / 3;
+                    double x = oldX + (s.X - oldX) * look / 3, y = oldY + (s.Y - oldY) * look / 3;
                     isHit = Math.Abs(x - foe.X) < 7 && Math.Abs(y - foe.Y) < 6 && Math.Abs(s.Z - foe.Z - 4) < 7;
                 }
                 Kind kind = s.Kind;
@@ -658,12 +1030,33 @@ namespace CrabFight
                 Shots[k] = s;
                 if (!isSpent) continue;
                 double speed = Math.Max(0.01, Far(s.Vx, s.Vy)), px = s.Vx / speed, py = s.Vy / speed;
-                if (kind == Kind.Fireball) Explode(s.X, s.Y, s.Z, 14, 2 * s.Force, s.Owner, Move.Fire);
+                if (kind == Kind.Fireball) Explode(s.X, s.Y, s.Z, 14, 2.3 * s.Force, s.Owner, Move.Fire);
+                else if (kind == Kind.ChainBolt)
+                {
+                    if (isHit)
+                    {
+                        Emit(Ev.ChainArc, Crabs[s.Owner].X, Crabs[s.Owner].Y, 5, foe.X, foe.Y, foe.Z + 5, s.Owner);
+                        bool hitFull = Hurt(i, 2.4 * s.Force, px, py, false, Move.Bolt);
+                        ChainArcFrom(foe.X, foe.Y, s.Owner, s.Force);
+                        if (hitFull && foe.Hp > 0 && foe.Act == Act.Hurt && foe.ShockSafe <= 0)
+                        {
+                            foe.Begin(Act.Shock);
+                            foe.ShockSafe = 120;
+                            Emit(Ev.Shock, foe.X, foe.Y, foe.Z + 4, 0, 0, 0, i);
+                        }
+                    }
+                    else
+                    {
+                        if (wall >= 0) HitWall(wall, 1.8);
+                        ChainArcFrom(s.X, s.Y, s.Owner, s.Force);
+                    }
+                }
                 else if (wall >= 0) HitWall(wall, kind == Kind.Arrow ? 2 : 1);
                 else if (!isHit) Emit(Ev.Fizzle, s.X, s.Y, Math.Max(0, s.Z), (int)kind, s.Vx, s.Vy, s.Owner);
-                else if (kind == Kind.Bullet) Hurt(i, 1.2 * s.Force, px, py, false, Move.Gun);
-                else if (kind == Kind.Arrow) Hurt(i, 2.2 * s.Force, px, py, false, Move.Bow);
-                else if (Hurt(i, 1.2 * s.Force, px, py, false, Move.Ice) && foe.Act == Act.Hurt && foe.IceSafe <= 0)
+                else if (kind == Kind.Bullet) Hurt(i, 0.85 * s.Force, px, py, false, Move.Gun);
+                else if (kind == Kind.Arrow) Hurt(i, 2.5 * s.Force, px, py, false, Move.Bow);
+                else if (kind == Kind.Decoy) Hurt(i, 0.35 * s.Force, px, py, false, Move.Clones);
+                else if (Hurt(i, 0.9 * s.Force, px, py, false, Move.Ice) && foe.Act == Act.Hurt && foe.IceSafe <= 0)
                 {
                     foe.Begin(Act.Frozen);
                     foe.IceSafe = 170; // set now, so that a blow that frees it leaves it safe as well
@@ -700,7 +1093,7 @@ namespace CrabFight
             {
                 Crab c = Crabs[i];
                 double far = Far(c.X - ItemX, c.Y - ItemY);
-                bool canGrab = c.Act < Act.Enter && c.Act != Act.Hurt && c.Act != Act.Frozen && c.Act != Act.Heal;
+                bool canGrab = c.Act < Act.Enter && c.Act != Act.Hurt && c.Act != Act.Frozen && c.Act != Act.Shock && c.Act != Act.Heal;
                 if (canGrab && far < near && Math.Abs(c.Z - ItemZ) < 11) { best = i; near = far; }
             }
             if (best < 0) return;
@@ -716,13 +1109,14 @@ namespace CrabFight
         {
             Crab me = Crabs[i];
             double oldX = me.X, oldY = me.Y;
+            double speedScale = me.Slowed && me.Act < Act.Enter ? 0.4 : 1.0;
             if (me.Act == Act.Ko && me.Down) Slow(me, 0.85);
-            me.X = ClampX(me.X + me.Vx);
-            me.Y = ClampY(me.Y + me.Vy);
+            me.X = ClampX(me.X + me.Vx * speedScale);
+            me.Y = ClampY(me.Y + me.Vy * speedScale);
             if (me.Z < 11 && me.Act < Act.Enter) KeepOff(me, oldX, oldY);
             if (me.Down && me.Vz <= 0) { me.Z = me.Vz = 0; return; }
-            me.Vz -= Gravity;
-            me.Z += me.Vz;
+            me.Vz -= Gravity * speedScale;
+            me.Z += me.Vz * speedScale;
             if (me.Z > 0) return;
             double speed = -me.Vz;
             me.Z = me.Vz = 0;
@@ -752,16 +1146,32 @@ namespace CrabFight
         public void Step(int on0, int side0, Do do0, int on1, int side1, Do do1, bool isFresh)
         {
             Tick++;
-            foreach (Crab me in Crabs)
+            for (int i = 0; i < 2; i++)
             {
-                me.T++;
-                if (me.Act != Act.Heal) me.Mana = Math.Min(ManaMax, me.Mana + 0.3);
+                Crab me = Crabs[i];
+                me.Slowed = me.Act < Act.Enter && InsideChronos(me.X, me.Y, i);
+                // Chronos Bubble slows opponent animation ticks by 60% (advances 2 of every 5 ticks).
+                bool advanceAnim = !me.Slowed || (++me.SlowPhase % 5 == 1 || me.SlowPhase % 5 == 3);
+                if (advanceAnim) me.T++;
+                if (me.Act != Act.Heal) me.Mana = Math.Min(ManaMax, me.Mana + 0.34);
                 if (me.DashWait > 0) me.DashWait--;
                 if (me.GuardWait > 0) me.GuardWait--;
                 if (me.CastWait > 0) me.CastWait--;
                 if (me.HealWait > 0) me.HealWait--;
                 if (me.Safe > 0) me.Safe--;
                 if (me.IceSafe > 0) me.IceSafe--;
+                if (me.ShockSafe > 0) me.ShockSafe--;
+                if (me.PrismTicks > 0) me.PrismTicks--;
+                if (me.PrismFlash > 0) me.PrismFlash--;
+                // Meteor Swarm barrage: drops remaining 5 meteors across a wide area over 3 seconds.
+                if (me.SwarmLeft > 0 && Winner < 0 && --me.SwarmTicks <= 0)
+                {
+                    Crab foe = Crabs[1 - i];
+                    double mx = ClampX(foe.X + (Rnd() - 0.5) * 95), my = ClampY(foe.Y + (Rnd() - 0.5) * 65);
+                    Spawn(Kind.Meteor, mx, my, 0, 0, 0, 0, i, me.SwarmForce);
+                    me.SwarmLeft--;
+                    me.SwarmTicks = 15;
+                }
                 for (int k = 0; k < me.Fresh.Length; k++) me.Fresh[k] = Math.Min(1, me.Fresh[k] + 0.006);
             }
             for (int k = 0; k < Walls.Length; k++)
@@ -772,7 +1182,11 @@ namespace CrabFight
             {
                 int i = (Tick + k) % 2;
                 if (Crabs[i].Act >= Act.Enter) continue;
-                if (Crabs[i].Act != Act.Free) Carry(i, i == 0 ? do0 : do1);
+                if (Crabs[i].Act != Act.Free)
+                {
+                    if (!Crabs[i].Slowed || Crabs[i].SlowPhase % 5 == 1 || Crabs[i].SlowPhase % 5 == 3)
+                        Carry(i, i == 0 ? do0 : do1);
+                }
                 else if (i == 0) Choose(0, on0, side0, do0, isFresh);
                 else Choose(1, on1, side1, do1, isFresh);
             }
@@ -784,9 +1198,11 @@ namespace CrabFight
                 // Feet first onto the ground, it shakes whoever stands close.
                 double dx = Crabs[1 - i].X - Crabs[i].X, dy = Crabs[1 - i].Y - Crabs[i].Y, far = Far(dx, dy);
                 if (!slammed[i] || far >= 19 || Crabs[1 - i].Z >= 5) continue;
-                Hurt(1 - i, 0.8, far > 0.5 ? dx / far : 1, far > 0.5 ? dy / far : 0, false, Move.Stomp);
+                Hurt(1 - i, 1.2, far > 0.5 ? dx / far : 1, far > 0.5 ? dy / far : 0, false, Move.Stomp);
             }
             Part();
+            MoveZones();
+            MoveDecoys();
             MoveShots();
             MoveItem();
             if (Tick > SuddenDeath && Winner < 0) Bleed();

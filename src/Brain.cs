@@ -23,7 +23,7 @@ namespace CrabFight
 
     public static class Brain
     {
-        public const int Inputs = 74, Hidden = 32, Ways = 3, Dos = 14, Outputs = 2 * Ways + Dos;
+        public const int Inputs = 74, Hidden = 32, Ways = 3, Dos = 18, Outputs = 2 * Ways + Dos;
         public const int Size = Inputs * Hidden + Hidden * Outputs + Outputs;
 
         static float Lim(double v) { return (float)Math.Max(-1, Math.Min(1, v)); }
@@ -74,10 +74,10 @@ namespace CrabFight
             o[n++] = Is(act >= Act.Rise && act <= Act.Thrust);
             o[n++] = Is(act == Act.Guard);
             o[n++] = Is(act == Act.Hurt || act == Act.Land);
-            o[n++] = Is(act == Act.Frozen);
+            o[n++] = Is(act == Act.Frozen || act == Act.Shock);
             o[n++] = Is(act == Act.Shoot || act == Act.Bow || act == Act.Lob);
             o[n++] = Is(act == Act.Smash);
-            o[n++] = Is(act >= Act.Fire && act <= Act.Gust);
+            o[n++] = Is(act >= Act.Fire && act <= Act.Prism);
             o[n++] = Is(act == Act.Heal);
             o[n++] = Is(me.Act == Act.Guard);
             o[n + (int)me.Gear] = 1;
@@ -149,6 +149,55 @@ namespace CrabFight
                 : c.Gear == Gear.Bomb ? Move.Bomb : Move.Thrust;
         }
 
+        // Maps an attack or spell choice to its Move, or -1 for movement/defense/heal.
+        public static int MoveOfDo(Crab c, Do what)
+        {
+            switch (what)
+            {
+                case Do.Light: return (int)Move.Slash;
+                case Do.Heavy: return (int)HeavyOf(c);
+                case Do.Fire: return (int)Move.Fire;
+                case Do.Ice: return (int)Move.Ice;
+                case Do.Bolt: return (int)Move.Bolt;
+                case Do.Blink: return (int)Move.Blink;
+                case Do.Wall: return (int)Move.Wall;
+                case Do.Meteor: return (int)Move.Meteor;
+                case Do.Gust: return (int)Move.Gust;
+                case Do.Gravity: return (int)Move.Gravity;
+                case Do.Clones: return (int)Move.Clones;
+                case Do.Chronos: return (int)Move.Chronos;
+                case Do.Prism: return (int)Move.Prism;
+                default: return -1;
+            }
+        }
+
+        // True when crab i can actually use this attack or spell right now.
+        public static bool CanDo(Fight f, int i, Do what)
+        {
+            Crab me = f.Crabs[i], foe = f.Crabs[1 - i];
+            double far = Fight.Far(foe.X - me.X, foe.Y - me.Y);
+            switch (what)
+            {
+                case Do.Light: return far < 32;
+                case Do.Heavy:
+                    if (me.Gear == Gear.Gun || me.Gear == Gear.Bow) return far > 14 && far < 200;
+                    if (me.Gear == Gear.Bomb) return far > 20 && far < 140;
+                    return far < 34;
+                case Do.Fire: return me.CastWait <= 0 && me.Mana >= Fight.CostFire && far > 14 && far < 150;
+                case Do.Ice: return me.CastWait <= 0 && me.Mana >= Fight.CostIce && far > 14 && far < 140;
+                case Do.Bolt: return me.CastWait <= 0 && me.Mana >= Fight.CostBolt;
+                case Do.Blink: return me.CastWait <= 0 && me.Mana >= Fight.CostBlink && far > 22;
+                case Do.Wall: return me.CastWait <= 0 && me.Mana >= Fight.CostWall && far > 30;
+                case Do.Meteor: return me.CastWait <= 0 && me.Mana >= Fight.CostMeteor;
+                case Do.Gust: return me.CastWait <= 0 && me.Mana >= Fight.CostGust && far < 65;
+                case Do.Gravity: return me.CastWait <= 0 && me.Mana >= Fight.CostGravity && far < 160;
+                case Do.Clones: return me.CastWait <= 0 && me.Mana >= Fight.CostClones;
+                case Do.Chronos: return me.CastWait <= 0 && me.Mana >= Fight.CostChronos && far < 120;
+                case Do.Prism: return me.CastWait <= 0 && me.Mana >= Fight.CostPrism && me.PrismTicks <= 0;
+                default: return false;
+            }
+        }
+
         // One choice out of o[lo..hi); `heat` is how readily it strays from the best.
         static int Pick(float[] o, int lo, int hi, double heat, Fight f)
         {
@@ -163,7 +212,7 @@ namespace CrabFight
         }
 
         // The network: 74 facts in, 32 neurons, where to go and what to do out.
-        public static Plan Think(float[] w, Mind m, Fight f, double heat)
+        public static Plan Think(float[] w, Mind m, Fight f, int i, double heat)
         {
             int at = 0;
             for (int j = 0; j < Hidden; j++)
@@ -179,13 +228,32 @@ namespace CrabFight
                 m.Out[j] = total;
             }
             for (int j = 0; j < Outputs; j++) m.Out[j] += w[at++];
+            Crab me = f.Crabs[i];
+            if (me.Act == Act.Free)
+            {
+                // Block spamming (3+ repeats), while allowing a tactical 2nd use when clearly best.
+                for (int d = 0; d < Dos; d++)
+                {
+                    int mv = MoveOfDo(me, (Do)d);
+                    if (mv < 0) continue;
+                    if (mv == me.LastMove) m.Out[2 * Ways + d] -= me.Streak >= 2 ? 3.4f + 1.5f * me.Streak : 1.0f;
+                    else if (mv == me.PrevMove) m.Out[2 * Ways + d] -= 0.4f;
+                }
+            }
             return new Plan(Pick(m.Out, 0, Ways, heat, f) - 1, Pick(m.Out, Ways, 2 * Ways, heat, f) - 1,
                 (Do)Pick(m.Out, 2 * Ways, Outputs, heat, f));
         }
 
-        // Itchy claws. A crab with a gun or a bomb in its grip, or magic to spare,
-        // now and then just uses it. It is so in practice as on screen, so the
-        // brain learns to fight around the habit and make the most of it.
+        static Do TryItch(Crab me, Do current, Do candidate)
+        {
+            int mv = MoveOfDo(me, candidate);
+            return mv >= 0 && mv == me.LastMove ? current : candidate;
+        }
+
+        // Itchy claws. Both crabs share the full 7-magic arsenal plus weapons,
+        // while keeping distinct combat leanings: orange favors fire, meteor swarm,
+        // gravity well, phantom blink, guns & bombs; blue favors chronos bubble,
+        // reflector prism, chain lightning, mirror clones, ice, walls & gust.
         public static Plan Itch(Fight f, int i, Plan plan)
         {
             Crab me = f.Crabs[i], foe = f.Crabs[1 - i];
@@ -203,12 +271,35 @@ namespace CrabFight
             }
             bool isClear = f.WallBetween(me.X, me.Y, foe.X, foe.Y) < 0;
             bool isInReach = me.Gear == Gear.Hammer ? far < 26 : me.Gear == Gear.Bomb ? far > 22 && far < 130 : far > 18 && far < 190 && isClear;
-            if (me.Gear != Gear.Spear && me.Gear != Gear.Shield && isInReach && r < 0.14) plan.What = Do.Heavy;
-            else if (r >= 0.14 && r < 0.175 && isClear && far > 14 && far < 120 && me.Mana >= Fight.CostIce) plan.What = Do.Ice;
-            else if (r >= 0.175 && r < 0.187 && far > 35 && isClear) plan.What = Do.Wall;
-            else if (r >= 0.187 && r < 0.213 && me.Mana >= Fight.CostMeteor) plan.What = Do.Meteor;
-            else if (r >= 0.213 && r < 0.223) plan.What = Do.Jump;
-            else if (r >= 0.223 && r < 0.238 && me.Mana >= Fight.CostBolt) plan.What = Do.Bolt;
+            if (i == 0)
+            {
+                if (me.Gear != Gear.Spear && me.Gear != Gear.Shield && isInReach && r < 0.14) plan.What = TryItch(me, plan.What, Do.Heavy);
+                else if (r >= 0.14 && r < 0.170 && isClear && far > 16 && far < 130 && me.Mana >= Fight.CostFire) plan.What = TryItch(me, plan.What, Do.Fire);
+                else if (r >= 0.170 && r < 0.195 && me.Mana >= Fight.CostMeteor) plan.What = TryItch(me, plan.What, Do.Meteor);
+                else if (r >= 0.195 && r < 0.220 && far < 150 && me.Mana >= Fight.CostGravity) plan.What = TryItch(me, plan.What, Do.Gravity);
+                else if (r >= 0.220 && r < 0.244 && far > 28 && me.Mana >= Fight.CostBlink) plan.What = TryItch(me, plan.What, Do.Blink);
+                else if (r >= 0.244 && r < 0.262 && isClear && far > 14 && far < 120 && me.Mana >= Fight.CostIce) plan.What = TryItch(me, plan.What, Do.Ice);
+                else if (r >= 0.262 && r < 0.276 && me.Mana >= Fight.CostClones) plan.What = TryItch(me, plan.What, Do.Clones);
+                else if (r >= 0.276 && r < 0.288 && me.Mana >= Fight.CostBolt) plan.What = TryItch(me, plan.What, Do.Bolt);
+                else if (r >= 0.288 && r < 0.298 && me.PrismTicks <= 0 && me.Mana >= Fight.CostPrism) plan.What = TryItch(me, plan.What, Do.Prism);
+                else if (r >= 0.298 && r < 0.308 && far < 110 && me.Mana >= Fight.CostChronos) plan.What = TryItch(me, plan.What, Do.Chronos);
+                else if (r >= 0.308 && r < 0.316) plan.What = Do.Jump;
+            }
+            else
+            {
+                if (me.Gear != Gear.Spear && me.Gear != Gear.Shield && isInReach && r < 0.12) plan.What = TryItch(me, plan.What, Do.Heavy);
+                else if (r >= 0.12 && r < 0.146 && isClear && far > 14 && far < 120 && me.Mana >= Fight.CostIce) plan.What = TryItch(me, plan.What, Do.Ice);
+                else if (r >= 0.146 && r < 0.174 && me.Mana >= Fight.CostBolt) plan.What = TryItch(me, plan.What, Do.Bolt);
+                else if (r >= 0.174 && r < 0.200 && far < 110 && me.Mana >= Fight.CostChronos) plan.What = TryItch(me, plan.What, Do.Chronos);
+                else if (r >= 0.200 && r < 0.224 && me.PrismTicks <= 0 && me.Mana >= Fight.CostPrism) plan.What = TryItch(me, plan.What, Do.Prism);
+                else if (r >= 0.224 && r < 0.246 && me.Mana >= Fight.CostClones) plan.What = TryItch(me, plan.What, Do.Clones);
+                else if (r >= 0.246 && r < 0.262 && far > 35 && isClear && me.Mana >= Fight.CostWall) plan.What = TryItch(me, plan.What, Do.Wall);
+                else if (r >= 0.262 && r < 0.278 && far < 55 && isClear && me.Mana >= Fight.CostGust) plan.What = TryItch(me, plan.What, Do.Gust);
+                else if (r >= 0.278 && r < 0.292 && far < 150 && me.Mana >= Fight.CostGravity) plan.What = TryItch(me, plan.What, Do.Gravity);
+                else if (r >= 0.292 && r < 0.304 && me.Mana >= Fight.CostMeteor) plan.What = TryItch(me, plan.What, Do.Meteor);
+                else if (r >= 0.304 && r < 0.314 && far > 28 && me.Mana >= Fight.CostBlink) plan.What = TryItch(me, plan.What, Do.Blink);
+                else if (r >= 0.314 && r < 0.322) plan.What = Do.Jump;
+            }
             if (me.Hp > 11 || me.HealWait > 0) return plan;
             // Badly hurt: get clear, put a wall between them, and heal behind it.
             double want = f.Rnd();
@@ -261,7 +352,29 @@ namespace CrabFight
         {
             if (brain == null) return Brain.Script(f, i);
             Brain.See(f, i, See);
-            return Brain.Itch(f, i, Brain.Think(brain, this, f, heat));
+            Plan plan = Brain.Itch(f, i, Brain.Think(brain, this, f, i, heat));
+            Crab me = f.Crabs[i], foe = f.Crabs[1 - i];
+            if (me.Act == Act.Free)
+            {
+                int mv = Brain.MoveOfDo(me, plan.What);
+                bool foeOpen = foe.Hp <= 7 || foe.Act == Act.Frozen || foe.Act == Act.Shock;
+                bool blockSpam = mv >= 0 && mv == me.LastMove && (me.Streak >= 2 || (!foeOpen && f.Rnd() < 0.40));
+                if (blockSpam)
+                {
+                    Do alt = plan.What;
+                    float best = float.MinValue;
+                    for (int d = 0; d < Brain.Dos; d++)
+                    {
+                        Do cand = (Do)d;
+                        int cmv = Brain.MoveOfDo(me, cand);
+                        if (cmv < 0 || cmv == me.LastMove || !Brain.CanDo(f, i, cand)) continue;
+                        float score = Out[2 * Brain.Ways + d];
+                        if (score > best) { best = score; alt = cand; }
+                    }
+                    plan.What = alt;
+                }
+            }
+            return plan;
         }
 
         // One whole simulated round, on a floor of some size or other.
@@ -290,11 +403,18 @@ namespace CrabFight
     // Both brains, their past selves, and the lessons.
     public sealed class School
     {
-        const int Magic = 0x43524233; // the file's format; change it when the rules or the network change
+        const int Magic = 0x43524234; // the file's format; change it when the rules or the network change
+        const int OldMagic = 0x43524233, OldOutputs = 20;
+        const int OldSize = Brain.Inputs * Brain.Hidden + Brain.Hidden * OldOutputs + OldOutputs;
         const int PracticeTicks = 1100, PastKept = 24;
         // What it is worth to pull off each kind of Move in a round, besides
-        // winning it: most for guns, bombs and ice. In the order of Move.
-        static readonly double[] Style = { .04, .05, .05, .16, .14, .12, .18, .04, .16, .08, .12, .08, .04, .12, .04, .08, .10 };
+        // winning it. Each crab has its own style, while both share all 7 magics
+        // and still prize guns, bombs and ice. In the order of Move (21 moves).
+        static readonly double[][] Style =
+        {
+            new[] { .05, .04, .04, .16, .14, .06, .18, .12, .10, .06, .14, .04, .04, .10, .10, .03, .08, .12, .06, .06, .06 },
+            new[] { .04, .05, .03, .11, .07, .14, .12, .04, .15, .14, .06, .10, .06, .10, .06, .09, .08, .07, .11, .13, .13 }
+        };
         public const double Heat = 0.25;
 
         public readonly float[][] Brains = new float[2][], First = new float[2][];
@@ -332,6 +452,18 @@ namespace CrabFight
         static void Write(BinaryWriter w, float[] v) { foreach (float x in v) w.Write(x); }
         static void Read(BinaryReader r, float[] v) { for (int k = 0; k < v.Length; k++) v[k] = r.ReadSingle(); }
 
+        // Losslessly upgrades a v3 (20-output) brain into v4 (24-output), preserving all learned weights.
+        void ReadUpgraded(BinaryReader r, float[] v, bool initNew)
+        {
+            int ih = Brain.Inputs * Brain.Hidden;
+            for (int k = 0; k < ih; k++) v[k] = r.ReadSingle();
+            int oldHo = Brain.Hidden * OldOutputs, newHo = Brain.Hidden * Brain.Outputs;
+            for (int k = 0; k < oldHo; k++) v[ih + k] = r.ReadSingle();
+            for (int k = oldHo; k < newHo; k++) v[ih + k] = initNew ? (float)(0.04 * Normal()) : 0f;
+            for (int k = 0; k < OldOutputs; k++) v[ih + newHo + k] = r.ReadSingle();
+            for (int k = OldOutputs; k < Brain.Outputs; k++) v[ih + newHo + k] = 0f;
+        }
+
         void Load()
         {
             if (path == null || !File.Exists(path)) return;
@@ -339,16 +471,20 @@ namespace CrabFight
             if (data.Length < 16) return;
             using (var r = new BinaryReader(new MemoryStream(data)))
             {
-                if (r.ReadInt32() != Magic || r.ReadInt32() != Brain.Size) return; // made for other rules: start again
+                int magic = r.ReadInt32(), size = r.ReadInt32();
+                bool isCurrent = magic == Magic && size == Brain.Size;
+                bool isOld = magic == OldMagic && size == OldSize;
+                if (!isCurrent && !isOld) return; // made for other rules: start again
                 Taught = r.ReadInt32();
                 for (int i = 0; i < 2; i++)
                 {
-                    Read(r, Brains[i]); Read(r, First[i]); Read(r, mean[i]); Read(r, power[i]);
+                    if (isCurrent) { Read(r, Brains[i]); Read(r, First[i]); Read(r, mean[i]); Read(r, power[i]); }
+                    else { ReadUpgraded(r, Brains[i], true); ReadUpgraded(r, First[i], true); ReadUpgraded(r, mean[i], false); ReadUpgraded(r, power[i], false); }
                     int count = r.ReadInt32();
                     for (int k = 0; k < count; k++)
                     {
                         var old = new float[Brain.Size];
-                        Read(r, old);
+                        if (isCurrent) Read(r, old); else ReadUpgraded(r, old, true);
                         Past[i].Add(old);
                     }
                 }
@@ -356,7 +492,8 @@ namespace CrabFight
                 for (int i = 0; i < 2; i++)
                 {
                     Levels[i] = r.ReadInt32();
-                    Read(r, Stars[i] = new float[Brain.Size]);
+                    Stars[i] = new float[Brain.Size];
+                    if (isCurrent) Read(r, Stars[i]); else ReadUpgraded(r, Stars[i], true);
                 }
             }
         }
@@ -411,8 +548,9 @@ namespace CrabFight
             const double reach = 0.06;
             plan = plan ?? new Lessons();
             // The trainer moves a fixed budget about, so style never outweighs winning.
+            double[] style = Style[side];
             double usual = 0, asked = 0;
-            for (int m = 0; m < Style.Length; m++) { usual += Style[m]; asked += Style[m] * plan.Worth[m]; }
+            for (int m = 0; m < style.Length; m++) { usual += style[m]; asked += style[m] * plan.Worth[m]; }
             double share = asked > 0 ? Math.Min(3, usual / asked) : 0;
             List<float[]> others = Past[1 - side];
             var rivals = new List<float[]> { Brains[1 - side] };
@@ -439,10 +577,15 @@ namespace CrabFight
                 {
                     float[] rival = rivals[r % rivals.Count];
                     Fight f = mind.Bout(side == 0 ? pupil : rival, side == 0 ? rival : pupil, seeds[r], PracticeTicks, Heat, null);
-                    total += 0.6 * (f.Crabs[side].Hp - f.Crabs[1 - side].Hp) / Fight.HpMax;
-                    total += f.Winner < 0 ? 0 : f.Winner == side ? 1 : -1;
-                    total -= 0.6 * plan.Haste * f.Tick / PracticeTicks; // dawdling is dull to watch, and so is one trick
-                    for (int m = 0; m < Style.Length; m++) if ((f.Crabs[side].Flair >> m & 1) == 1) total += Style[m] * plan.Worth[m] * share;
+                    total += 1.0 * (f.Crabs[side].Hp - f.Crabs[1 - side].Hp) / Fight.HpMax;
+                    total += f.Winner < 0 ? 0 : f.Winner == side ? 2.2 : -2.2;
+                    total -= 0.35 * plan.Haste * f.Tick / PracticeTicks; // winning comes first; mild nudge against stalling
+                    for (int m = 0; m < style.Length; m++) if ((f.Crabs[side].Flair >> m & 1) == 1) total += 0.55 * style[m] * plan.Worth[m] * share;
+                    if (f.Crabs[side].Attacks > 1)
+                    {
+                        double rep = (double)f.Crabs[side].Repeats / (f.Crabs[side].Attacks - 1);
+                        if (rep > 0.15) total -= 0.4 * (rep - 0.15);
+                    }
                 }
                 scores[n] = total / rounds;
             });
@@ -478,26 +621,53 @@ namespace CrabFight
             return sum / scores.Length;
         }
 
-        // One that has fallen far behind studies the winner: it takes up the
-        // other's way of fighting, and grows its own from there.
+        // One that has fallen far behind studies the winner: it blends the winner's
+        // skill into its own brain with a nudge toward its own style, rather than
+        // copying the winner whole.
         public void Follow(int side)
         {
-            Brains[side] = (float[])Stars[1 - side].Clone();
-            Stars[side] = (float[])Stars[1 - side].Clone();
+            float[] from = Stars[1 - side], own = Stars[side];
+            var blended = new float[Brain.Size];
+            for (int k = 0; k < Brain.Size; k++)
+                blended[k] = (float)(0.85 * from[k] + 0.15 * own[k] + 0.02 * Normal());
+            int biasAt = Brain.Inputs * Brain.Hidden + Brain.Hidden * Brain.Outputs + 2 * Brain.Ways;
+            if (side == 0)
+            {
+                blended[biasAt + (int)Do.Fire] += 0.16f;
+                blended[biasAt + (int)Do.Meteor] += 0.14f;
+                blended[biasAt + (int)Do.Gravity] += 0.16f;
+                blended[biasAt + (int)Do.Blink] += 0.14f;
+                blended[biasAt + (int)Do.Wall] -= 0.10f;
+            }
+            else
+            {
+                blended[biasAt + (int)Do.Ice] += 0.14f;
+                blended[biasAt + (int)Do.Bolt] += 0.16f;
+                blended[biasAt + (int)Do.Chronos] += 0.16f;
+                blended[biasAt + (int)Do.Prism] += 0.16f;
+                blended[biasAt + (int)Do.Clones] += 0.14f;
+                blended[biasAt + (int)Do.Fire] -= 0.10f;
+            }
+            Brains[side] = blended;
+            Stars[side] = (float[])blended.Clone();
             Array.Clear(mean[side], 0, Brain.Size);
             Levels[side]++;
             fails[side] = 0;
         }
 
-        // The test a pupil must pass to go on screen: to beat the star it would
-        // replace, and be no worse against the other crab. One that keeps failing
-        // goes back to being the star, so practice can never leave a crab worse off.
+        // The test a pupil must pass to go on screen: it must genuinely win more
+        // against its old self or its rival without regressing into move spam.
         public bool Trial(int side, int rounds, int threads)
         {
             float[] pupil = Brains[side], star = Stars[side], rival = Stars[1 - side];
             int seed = rng.Next(1, 1 << 30);
-            bool isBetter = WinRate(pupil, star, rounds, seed, threads) >= 0.54
-                && WinRate(pupil, rival, rounds, seed, threads) >= WinRate(star, rival, rounds, seed, threads) - 0.03;
+            double pupilRep, pupilFlair, starRep, starFlair, vsStarRep, vsStarFlair;
+            double vsStar = Eval(pupil, star, rounds, seed, threads, out vsStarRep, out vsStarFlair);
+            double vsRival = Eval(pupil, rival, rounds, seed, threads, out pupilRep, out pupilFlair);
+            double starVsRival = Eval(star, rival, rounds, seed, threads, out starRep, out starFlair);
+            bool beatsSelf = vsStar >= 0.54 && vsRival >= starVsRival - 0.02 && pupilRep <= starRep + 0.06;
+            bool beatsRivalMore = vsStar >= 0.515 && vsRival >= starVsRival + 0.02 && pupilRep <= starRep + 0.04;
+            bool isBetter = beatsSelf || beatsRivalMore;
             if (isBetter)
             {
                 Stars[side] = (float[])pupil.Clone();
@@ -511,6 +681,37 @@ namespace CrabFight
                 fails[side] = 0;
             }
             return isBetter;
+        }
+
+        static int BitCount(int mask)
+        {
+            int n = 0;
+            while (mask != 0) { n += mask & 1; mask >>= 1; }
+            return n;
+        }
+
+        static double Eval(float[] a, float[] b, int rounds, int seed, int threads, out double repeatRate, out double flairCount)
+        {
+            int won = 0, lost = 0;
+            long repeats = 0, pairs = 0, flairs = 0;
+            object gate = new object();
+            Spread(rounds, threads, delegate(int n, Mind mind)
+            {
+                bool isFlipped = n % 2 == 1;
+                Fight f = mind.Bout(isFlipped ? b : a, isFlipped ? a : b, seed + n / 2, 2700, Heat, null);
+                int who = isFlipped ? 1 : 0;
+                Crab me = f.Crabs[who];
+                int fl = BitCount(me.Flair);
+                lock (gate)
+                {
+                    if (f.Winner >= 0) { if (f.Winner == who) won++; else lost++; }
+                    if (me.Attacks > 1) { repeats += me.Repeats; pairs += me.Attacks - 1; }
+                    flairs += fl;
+                }
+            });
+            repeatRate = pairs > 0 ? (double)repeats / pairs : 0;
+            flairCount = (double)flairs / Math.Max(1, rounds);
+            return won / Math.Max(1.0, won + lost);
         }
 
         // The share of rounds `a` wins against `b`, each fighting from both corners.

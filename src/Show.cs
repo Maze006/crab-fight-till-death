@@ -6,12 +6,12 @@ using System.Collections.Generic;
 
 namespace CrabFight
 {
-    public enum FxKind { Burst, Cut, Arc, Puff, Shock, Wave, Blast, Lightning, Rune, Swirl, Gust, Text }
+    public enum FxKind { Burst, Cut, Arc, Puff, Shock, Wave, Blast, Lightning, Rune, Swirl, Gust, Text, ArcBolt }
 
     public sealed class Fx
     {
         public FxKind Kind;
-        public double X, Y, Z, Size, Turn, T, Life; // Turn: which way it points, in radians
+        public double X, Y, Z, X1, Y1, Z1, Size, Turn, T, Life; // Turn: which way it points, in radians
         public int Way = 1;
         public uint Color;
         public string Words;
@@ -24,7 +24,7 @@ namespace CrabFight
         public bool IsInk;
     }
 
-    public enum MarkKind { Ink, Crack, Crater, Scorch, Frost, Dent, Arrow }
+    public enum MarkKind { Ink, Crack, Crater, Scorch, Frost, Dent, Arrow, VoidCrack }
 
     // Something the fight has done to the floor.
     public sealed class Mark
@@ -36,6 +36,8 @@ namespace CrabFight
     }
 
     public sealed class Ghost { public double X, Y, Z, T; public int Who; public bool IsFlipped; }
+
+    public sealed class Limb { public double X, Y, Z, Vx, Vy, Vz, Life; public int Who; public bool IsClaw; }
 
     public sealed class Show
     {
@@ -49,10 +51,12 @@ namespace CrabFight
         public readonly List<Drop> Drops = new List<Drop>();
         public readonly List<Mark> Marks = new List<Mark>();
         public readonly List<Ghost> Ghosts = new List<Ghost>();
+        public readonly List<Limb> Limbs = new List<Limb>();
         public readonly double[] OldX = new double[2], OldY = new double[2], OldZ = new double[2];
         public readonly int[] Wins = new int[2];
-        public int Round, MarksChanged; // MarksChanged counts up whenever the floor needs repainting
-        public double Shake, Clock, Title, Part; // Part: how far between two ticks the picture is
+        public int Round, MarksChanged, FinishStyle, LimbsLost; // MarksChanged counts up whenever the floor needs repainting
+        public bool IsImpaled;
+        public double Shake, Clock, Title, Part, SpearRaise; // Part: how far between two ticks the picture is
         readonly float[][] brains = new float[2][];
         readonly Mind mind = new Mind();
         readonly Random rng;
@@ -80,6 +84,10 @@ namespace CrabFight
             sceneTick = 0;
             finish = -1;
             Title = 0;
+            IsImpaled = false;
+            LimbsLost = 0;
+            SpearRaise = 0;
+            Limbs.Clear();
         }
 
         void KeepPlaces()
@@ -122,6 +130,10 @@ namespace CrabFight
                 {
                     finish = 0;
                     leapAt = -1;
+                    FinishStyle = rng.Next(2); // 0 = dive slam, 1 = spear impale & hang
+                    IsImpaled = false;
+                    LimbsLost = 0;
+                    SpearRaise = 0;
                     freeze = Math.Max(freeze, 0.2);
                     Array.Clear(f.Shots, 0, f.Shots.Length);
                 }
@@ -139,6 +151,28 @@ namespace CrabFight
                     double z = (28 - s.Age) * 8;
                     for (int k = 0; k < 3; k++) Fly(s.X + z * 0.5 + Rand(6), s.Y, z + Rand(6), Rand(1), 0, 0.6, 14, k == 0 ? 0xff8f8a84 : 0xffff8a30, 0);
                 }
+                else if (s.Kind == Kind.ChainBolt)
+                {
+                    Fly(s.X + Rand(4), s.Y + Rand(4), s.Z + Rand(3), Rand(1.6), Rand(1.6), Rand(0.6), 7, 0xfffff6a8, 0);
+                }
+            }
+            foreach (Zone z in f.Zones)
+            {
+                if (z.Kind == ZoneKind.Gravity && f.Tick % 2 == 0)
+                {
+                    double ang = rng.NextDouble() * Math.PI * 2, dist = 14 + rng.NextDouble() * (z.Radius - 14);
+                    double px = z.X + Math.Cos(ang) * dist, py = z.Y + Math.Sin(ang) * dist;
+                    Fly(px, py, 2 + rng.NextDouble() * 8, (z.X - px) * 0.12, (z.Y - py) * 0.12, -0.1, 10, rng.Next(2) == 0 ? 0xff8b3dff : 0xff22083a, 0);
+                }
+                else if (z.Kind == ZoneKind.Burn && f.Tick % 3 == 0)
+                {
+                    Fly(z.X + Rand(z.Radius * 1.4), z.Y + Rand(z.Radius * 0.8), 1, Rand(0.4), Rand(0.4), 0.7 + rng.NextDouble() * 0.8, 14, rng.Next(2) == 0 ? 0xffff7a2a : 0xffffd85a, 0);
+                }
+                else if (z.Kind == ZoneKind.Chronos && f.Tick % 4 == 0)
+                {
+                    double ang = rng.NextDouble() * Math.PI * 2, dist = rng.NextDouble() * z.Radius * 0.85;
+                    Fly(z.X + Math.Cos(ang) * dist, z.Y + Math.Sin(ang) * dist * 0.55, 2 + rng.NextDouble() * 14, Rand(0.2), Rand(0.2), 0.25, 16, rng.Next(2) == 0 ? 0xff7aefff : 0xffe4eef5, 0);
+                }
             }
         }
 
@@ -146,7 +180,7 @@ namespace CrabFight
         {
             bool isFast = c.Act == Act.Dash || c.Act == Act.Leap || c.Act == Act.Dive || c.Vz < -3 || Fight.Far(c.Vx, c.Vy) > 2.8;
             if (isFast) Ghosts.Add(new Ghost { X = c.X, Y = c.Y, Z = c.Z, Who = i, IsFlipped = IsFlipped(c) });
-            if (c.Act >= Act.Fire && c.Act <= Act.Gust && c.T < 10)
+            if (c.Act >= Act.Fire && c.Act <= Act.Prism && c.T < 10)
             {
                 // Magic drawn in toward the caster's claw.
                 double turn = rng.NextDouble() * Math.PI * 2;
@@ -158,7 +192,8 @@ namespace CrabFight
         static uint ColorOf(Act spell)
         {
             return spell == Act.Fire || spell == Act.Meteor ? 0xffff9d3c : spell == Act.Ice || spell == Act.Wall ? Snow
-                : spell == Act.Bolt ? 0xfffff27a : 0xffd8f0e4;
+                : spell == Act.Bolt ? 0xfffff27a : spell == Act.Gravity ? 0xff9a4dff : spell == Act.Chronos ? 0xff5ce6ff
+                : spell == Act.Prism ? 0xffe6f8ff : spell == Act.Clones ? 0xffe4e8ff : 0xffd8f0e4;
         }
 
         public static bool IsFlipped(Crab c)
@@ -166,7 +201,7 @@ namespace CrabFight
             return (c.Act == Act.Ko && c.T > 5) || (c.Act == Act.Leap && c.T / 4 % 2 == 1) || (c.Act == Act.Cheer && !c.Down && c.T / 4 % 2 == 1);
         }
 
-        // The end of every round: the loser sways, the winner leaps, and dives.
+        // The end of every round: either the dive-slam finisher (0) or the spear-impale & hang finisher (1).
         void Finish()
         {
             Fight f = Fight;
@@ -190,11 +225,21 @@ namespace CrabFight
                 dirY = far > 3 ? dy / far : 0;
                 fromX = hero.X;
                 fromY = hero.Y;
-                hero.Begin(Act.Leap);
-                Dust(hero.X, hero.Y, 7);
-                Leave(MarkKind.Crack, hero.X, hero.Y, 9, 0);
+                if (FinishStyle == 0)
+                {
+                    hero.Begin(Act.Leap);
+                    Dust(hero.X, hero.Y, 7);
+                    Leave(MarkKind.Crack, hero.X, hero.Y, 9, 0);
+                }
+                else
+                {
+                    hero.Begin(Act.Thrust);
+                    hero.T = 3;
+                    Dust(hero.X, hero.Y, 6);
+                }
                 return;
             }
+            if (FinishStyle == 1) { FinishImpale(hero, foe, finish - leapAt); return; }
             int t = finish - leapAt;
             const double top = 62;
             if (t <= 28)
@@ -231,6 +276,104 @@ namespace CrabFight
                 Dust(foe.X, foe.Y, 9);
                 NewRound(f.W, f.H);
             }
+        }
+
+        // Finisher #1: lunge and impale the loser on the spear, hoist them high, and watch their limbs drop off.
+        void FinishImpale(Crab hero, Crab foe, int t)
+        {
+            Fight f = Fight;
+            int loser = 1 - f.Winner;
+            double stopX = f.ClampX(foe.X - dirX * 14), stopY = f.ClampY(foe.Y - dirY * 6);
+            if (t <= 14)
+            {
+                // Charge in with the spear leveled.
+                double u = Math.Min(1, t / 14.0);
+                u = u * u;
+                hero.X = fromX + (stopX - fromX) * u;
+                hero.Y = fromY + (stopY - fromY) * u;
+                hero.Z = 0;
+                hero.Ax = dirX; hero.Ay = dirY;
+                hero.Face = dirX >= 0 ? 1 : -1;
+                hero.T = t < 9 ? 4 : 9;
+                if (t % 3 == 0) Ghosts.Add(new Ghost { X = hero.X, Y = hero.Y, Z = hero.Z, Who = f.Winner, IsFlipped = false });
+                return;
+            }
+            if (t == 15)
+            {
+                // Skewer impact!
+                double turn = Math.Atan2(dirY, dirX);
+                Add(FxKind.Cut, foe.X, foe.Y, 6, 36, 14, turn);
+                Add(FxKind.Burst, foe.X, foe.Y, 6, 20, 12);
+                Add(FxKind.Wave, foe.X, foe.Y, 0, 44, 14);
+                Leave(MarkKind.Dent, foe.X, foe.Y, 16, turn);
+                Leave(MarkKind.Crack, foe.X, foe.Y, 22, turn);
+                Spray(foe.X, foe.Y, 6, dirX, dirY, 28, Red, true);
+                Spray(foe.X, foe.Y, 6, 0, 0, 14, Body[loser], true);
+                Dust(hero.X, hero.Y, 8);
+                foe.Begin(Act.Ko);
+                foe.Vx = foe.Vy = foe.Vz = 0;
+                IsImpaled = true;
+                SpearRaise = 0.01;
+                freeze = 0.26;
+                slow = 0.45;
+                Shake = 6;
+                Title = 1;
+                Wins[f.Winner]++;
+                return;
+            }
+            if (t <= 96)
+            {
+                // Hoist the loser high up on the vertical spear, then pop off all 6 limbs (4 legs + 2 claws) one by one.
+                SpearRaise = Math.Min(1, (t - 15) / 18.0);
+                hero.Vx = hero.Vy = 0;
+                if (hero.Act != Act.Cheer) hero.Begin(Act.Cheer);
+                double sway = Math.Sin((t - 15) * 0.35) * (1.2 + 0.3 * (6 - LimbsLost));
+                foe.X = hero.X + hero.Face * 4 + sway * 0.4;
+                foe.Y = hero.Y - 0.2;
+                foe.Z = 4 + SpearRaise * 21;
+                foe.T = 4; // keep upright/limp on the spear tip rather than flat Ko
+                if (t >= 34 && (t - 34) % 9 == 0 && LimbsLost < 6)
+                {
+                    LimbsLost++;
+                    bool isClaw = LimbsLost > 4;
+                    double side = (LimbsLost % 2 == 0 ? 1 : -1) * (1.1 + rng.NextDouble() * 1.1);
+                    Limbs.Add(new Limb
+                    {
+                        X = foe.X + side * 3, Y = foe.Y, Z = foe.Z + (isClaw ? 3 : 1),
+                        Vx = side * 0.9 + Rand(0.7), Vy = Rand(0.9), Vz = 0.8 + rng.NextDouble() * 1.1,
+                        Who = loser, IsClaw = isClaw, Life = 120
+                    });
+                    Spray(foe.X + side * 2, foe.Y, foe.Z + 2, side, 0, 7, Red, true);
+                    Shake = Math.Max(Shake, 1.8);
+                }
+                return;
+            }
+            if (t == 97)
+            {
+                // Shake the limbless shell off the spear onto the floor.
+                IsImpaled = false;
+                SpearRaise = 0;
+                foe.Vx = hero.Face * 1.8;
+                foe.Vy = 0.5;
+                foe.Vz = 1.6;
+                foe.T = 8;
+                Dust(foe.X, foe.Y, 6);
+                Spray(foe.X, foe.Y, foe.Z, hero.Face, 0, 10, Red, true);
+            }
+            f.MoveBody(loser);
+            if (t < 126)
+            {
+                f.MoveBody(f.Winner);
+                if (hero.Down) hero.Vx = hero.Vy = 0;
+            }
+            else
+            {
+                if (hero.Act != Act.Exit) { hero.Begin(Act.Exit); Dust(hero.X, hero.Y, 8); Shake = 2; }
+                hero.Z += 9;
+            }
+            if (hero.Y + hero.Z < f.H + 20 && t < 175) return;
+            Dust(foe.X, foe.Y, 9);
+            NewRound(f.W, f.H);
         }
 
         void Land(Crab hero, Crab foe)
@@ -364,8 +507,63 @@ namespace CrabFight
                     Jolt(4, 0.08);
                     break;
                 case Ev.Blink:
-                    for (int k = 0; k < 16; k++) Fly(e.X + Rand(12), e.Y, e.Z + rng.NextDouble() * 9, Rand(2), Rand(2), Rand(1), 14, Violet, 0);
-                    Add(FxKind.Swirl, e.X, e.Y, e.Z + 4, 11, 10, 0, e.A > 0 ? 1 : -1, Violet);
+                    // Phantom Blink: glitchy black-and-red pixel static at departure and arrival.
+                    for (int k = 0; k < 18; k++) Fly(e.X + Rand(14), e.Y + Rand(6), e.Z + rng.NextDouble() * 10, Rand(2.4), Rand(2.0), Rand(1.2), 14, k % 2 == 0 ? 0xffff2a3a : 0xff180810, 0);
+                    Add(FxKind.Swirl, e.X, e.Y, e.Z + 4, 12, 10, 0, e.A > 0 ? 1 : -1, 0xffff2a3a);
+                    break;
+                case Ev.Backstab:
+                    Add(FxKind.Cut, e.X, e.Y, e.Z, 26, 12, Math.Atan2(e.B, e.A) + 0.6);
+                    Add(FxKind.Burst, e.X, e.Y, e.Z, 11, 9);
+                    Spray(e.X, e.Y, e.Z, e.A, e.B, 14, 0xffff2a3a, false);
+                    Say(e.X, e.Y, e.Z + 16, "PHANTOM", 0xffff4a5a);
+                    Jolt(3.2, 0.08);
+                    break;
+                case Ev.VoidWell:
+                    Add(FxKind.Wave, e.X, e.Y, 0, 44, 14, 0, 1, 0xff8b3dff);
+                    Add(FxKind.Swirl, e.X, e.Y, 2, 22, 14, 0, -1, 0xff8b3dff);
+                    Say(e.X, e.Y, 16, "GRAVITY", 0xffc28cff);
+                    break;
+                case Ev.VoidBoom:
+                    Add(FxKind.Wave, e.X, e.Y, 0, 48, 14, 0, 1, 0xff9a4dff);
+                    Add(FxKind.Shock, e.X, e.Y, 0, 34, 16);
+                    Leave(MarkKind.VoidCrack, e.X, e.Y, 28, 0);
+                    Spray(e.X, e.Y, 2, 0, 0, 18, 0xff9a4dff, false);
+                    Spray(e.X, e.Y, 2, 0, 0, 12, 0xff1a0a28, true);
+                    Jolt(4.2, 0.08);
+                    break;
+                case Ev.ChainArc:
+                    var arc = Add(FxKind.ArcBolt, e.X, e.Y, e.Z, 1, 10, rng.Next(1000), 1, 0xfffff6a8);
+                    arc.X1 = e.A; arc.Y1 = e.B; arc.Z1 = e.C;
+                    Spray(e.A, e.B, e.C, 0, 0, 10, 0xfffff6a8, false);
+                    break;
+                case Ev.Shock:
+                    Add(FxKind.Burst, e.X, e.Y, e.Z, 10, 9);
+                    Spray(e.X, e.Y, e.Z, 0, 0, 14, 0xfffff6a8, false);
+                    Say(e.X, e.Y, e.Z + 18, "SHOCKED", 0xfffff27a);
+                    Jolt(2.5, 0.05);
+                    break;
+                case Ev.CloneSpawn:
+                    Dust(e.X, e.Y, 10);
+                    Add(FxKind.Wave, e.X, e.Y, 0, 26, 12, 0, 1, 0xffe4e8ff);
+                    Say(e.X, e.Y, e.Z + 16, "CLONES", 0xffe4e8ff);
+                    break;
+                case Ev.ClonePop:
+                    uint[] confetti = { Body[e.Who], 0xffffe28a, 0xff7aefff, 0xffff7ac8, 0xffffffff };
+                    for (int k = 0; k < 18; k++)
+                        Fly(e.X + Rand(6), e.Y + Rand(4), e.Z + Rand(4), Rand(4.2), Rand(3.4), 1.2 + rng.NextDouble() * 2.4, 22, confetti[k % confetti.Length], 0.14);
+                    break;
+                case Ev.Chronos:
+                    Add(FxKind.Wave, e.X, e.Y, 0, 54, 16, 0, 1, 0xff5ce6ff);
+                    Say(e.X, e.Y, 16, "CHRONOS", 0xff7aefff);
+                    break;
+                case Ev.Reflect:
+                    Add(FxKind.Burst, e.X, e.Y, e.Z, 12, 8);
+                    Add(FxKind.Wave, e.X, e.Y, 0, 22, 10, 0, 1, 0xffffffff);
+                    Spray(e.X, e.Y, e.Z, 0, 0, 12, 0xffd8f8ff, false);
+                    if (e.A != 0 || e.B != 0) { Say(e.X, e.Y, e.Z + 16, "REFLECT", 0xffffffff); Jolt(2.0, 0.04); }
+                    break;
+                case Ev.Burn:
+                    Fly(e.X + Rand(6), e.Y, e.Z + 2, Rand(1), Rand(1), 1.2, 12, 0xffff7a2a, 0);
                     break;
                 case Ev.Freeze:
                     Leave(MarkKind.Frost, e.X, e.Y, 12, 0, 0, 12);
@@ -416,6 +614,7 @@ namespace CrabFight
         void Boom(Event e)
         {
             var move = (Move)(int)e.C;
+            if (move == Move.Gravity) return; // handled by Ev.VoidBoom
             Add(FxKind.Blast, e.X, e.Y, e.Z, e.A * 1.1, 14);
             Spray(e.X, e.Y, e.Z, 0, 0, (int)(e.A * 0.8), 0xffff9d3c, false);
             if (move == Move.Fire)
@@ -440,6 +639,25 @@ namespace CrabFight
         {
             for (int k = Fxs.Count - 1; k >= 0; k--) if ((Fxs[k].T += dt) >= Fxs[k].Life) Fxs.RemoveAt(k);
             for (int k = Ghosts.Count - 1; k >= 0; k--) if ((Ghosts[k].T += dt) >= 8) Ghosts.RemoveAt(k);
+            for (int k = Limbs.Count - 1; k >= 0; k--)
+            {
+                Limb l = Limbs[k];
+                l.Life -= dt;
+                if (l.Z > 0 || l.Vz > 0)
+                {
+                    l.X = Fight.ClampX(l.X + l.Vx * dt);
+                    l.Y = Fight.ClampY(l.Y + l.Vy * dt);
+                    l.Vz -= 0.20 * dt;
+                    l.Z += l.Vz * dt;
+                    if (l.Z <= 0)
+                    {
+                        l.Z = 0;
+                        if (Math.Abs(l.Vz) > 0.7) { l.Vz = Math.Abs(l.Vz) * 0.35; l.Vx *= 0.5; l.Vy *= 0.5; }
+                        else { l.Vx = l.Vy = l.Vz = 0; Leave(MarkKind.Ink, l.X, l.Y, 2, 0, Red, 12); }
+                    }
+                }
+                if (l.Life <= 0) Limbs.RemoveAt(k);
+            }
             for (int k = Drops.Count - 1; k >= 0; k--)
             {
                 Drop d = Drops[k];

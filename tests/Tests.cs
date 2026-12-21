@@ -160,7 +160,8 @@ static class Tests
         Check("every spell costs its magic", () =>
         {
             foreach (var spell in new Dictionary<Do, double> { { Do.Fire, Fight.CostFire }, { Do.Ice, Fight.CostIce }, { Do.Bolt, Fight.CostBolt },
-                { Do.Blink, Fight.CostBlink }, { Do.Wall, Fight.CostWall }, { Do.Meteor, Fight.CostMeteor }, { Do.Gust, Fight.CostGust }, { Do.Heal, Fight.CostHeal } })
+                { Do.Blink, Fight.CostBlink }, { Do.Wall, Fight.CostWall }, { Do.Meteor, Fight.CostMeteor }, { Do.Gust, Fight.CostGust }, { Do.Heal, Fight.CostHeal },
+                { Do.Gravity, Fight.CostGravity }, { Do.Clones, Fight.CostClones }, { Do.Chronos, Fight.CostChronos }, { Do.Prism, Fight.CostPrism } })
             {
                 Fight f = Scene(60);
                 f.Crabs[0].Hp = 5;
@@ -250,7 +251,95 @@ static class Tests
             Fight f = Scene(50, 50);
             f.Step(1, 0, Do.Blink, 0, 0, Do.Nothing, true);
             Crab a = f.Crabs[0], b = f.Crabs[1];
-            return a.X > b.X && a.Y > b.Y && a.Face == -1 ? null : "at " + a.X + "," + a.Y;
+            return a.X > b.X && a.Y > b.Y && a.Face == -1 && a.Safe >= 8 && Lost(f, 1) > 1.0 ? null : "at " + a.X + "," + a.Y + " safe=" + a.Safe + " lost=" + Lost(f, 1);
+        });
+        Check("faster weapons deal less per hit than slower weapons", () =>
+        {
+            Func<Gear, Do, double, double> hit = (gear, what, dist) =>
+            {
+                Fight f = Scene(dist);
+                f.Crabs[0].Gear = gear;
+                f.Crabs[0].Uses = gear == Gear.Gun ? 1 : 3;
+                for (int t = 0; t < 60; t++) f.Step(0, 0, t == 0 ? what : Do.Nothing, 0, 0, Do.Nothing, t == 0);
+                return Lost(f, 1);
+            };
+            double gun1 = hit(Gear.Gun, Do.Heavy, 50), slash = hit(Gear.Spear, Do.Light, 16), thrust = hit(Gear.Spear, Do.Heavy, 18),
+                bow = hit(Gear.Bow, Do.Heavy, 50), hammer = hit(Gear.Hammer, Do.Heavy, 18), bomb = hit(Gear.Bomb, Do.Heavy, 45);
+            return gun1 < slash && slash < thrust && thrust < bow && bow < hammer && hammer < bomb
+                ? null : string.Format("gun={0:0.##} slash={1:0.##} thrust={2:0.##} bow={3:0.##} hammer={4:0.##} bomb={5:0.##}", gun1, slash, thrust, bow, hammer, bomb);
+        });
+        Check("gravity well pulls rival and crate, then implodes", () =>
+        {
+            Fight f = Scene(50);
+            f.Item = Gear.Hammer; f.ItemX = 190; f.ItemY = 80; f.ItemZ = 0;
+            Run(f, 15, Do.Gravity, Do.Nothing);
+            double x0 = f.Crabs[1].X, ix0 = f.ItemX;
+            Run(f, 40, Do.Nothing, Do.Nothing);
+            bool pulled = f.Crabs[1].X < x0 && f.ItemX < ix0;
+            Run(f, 80, Do.Nothing, Do.Nothing);
+            return pulled && Lost(f, 1) > 1.5 ? null : "pulled=" + pulled + " lost=" + Lost(f, 1);
+        });
+        Check("chain lightning shocks and detonates nearby bombs", () =>
+        {
+            Fight f = Scene(55);
+            f.Spawn(Kind.Bomb, 168, 80, 1, 0, 0, 0, 1, 1);
+            bool wasShocked = false;
+            for (int t = 0; t < 35; t++)
+            {
+                f.Step(0, 0, t == 0 ? Do.Bolt : Do.Nothing, 0, 0, Do.Nothing, t == 0);
+                wasShocked |= f.Crabs[1].Act == Act.Shock;
+            }
+            bool bombGone = f.Shots.All(s => s.Kind != Kind.Bomb);
+            return wasShocked && bombGone && Lost(f, 1) > 4 ? null : "shocked=" + wasShocked + " bombGone=" + bombGone + " lost=" + Lost(f, 1);
+        });
+        Check("mirror clones spawn two decoys that shatter in one hit", () =>
+        {
+            Fight f = Scene(70);
+            Run(f, 12, Do.Clones, Do.Nothing);
+            int alive = f.Decoys.Count(d => d.Alive && d.Owner == 0);
+            if (alive != 2) return "spawned " + alive;
+            Decoy target = f.Decoys.First(d => d.Alive && d.Owner == 0);
+            f.Spawn(Kind.Bullet, target.X + 8, target.Y, 4, -5, 0, 0, 1, 1);
+            Run(f, 5, Do.Nothing, Do.Nothing);
+            int after = f.Decoys.Count(d => d.Alive && d.Owner == 0);
+            return after == 1 ? null : "after hit " + after;
+        });
+        Check("meteor swarm drops multiple meteors and leaves burning craters", () =>
+        {
+            Fight f = Scene(45);
+            Run(f, 18, Do.Meteor, Do.Nothing);
+            int craters = 0;
+            for (int t = 0; t < 120; t++)
+            {
+                f.Step(0, 0, Do.Nothing, 0, 0, Do.Nothing, false);
+                craters = Math.Max(craters, f.Zones.Count(z => z.Kind == ZoneKind.Burn));
+            }
+            return craters >= 2 && Lost(f, 1) > 2 ? null : "craters=" + craters + " lost=" + Lost(f, 1);
+        });
+        Check("chronos bubble slows the rival and their shots by 60%", () =>
+        {
+            Fight f = Scene(35);
+            Run(f, 14, Do.Chronos, Do.Nothing);
+            double x0 = f.Crabs[1].X;
+            for (int t = 0; t < 20; t++) f.Step(0, 0, Do.Nothing, -1, 0, Do.Nothing, true);
+            double slowDist = f.Crabs[1].X - x0;
+            Fight norm = Scene(35);
+            double nx0 = norm.Crabs[1].X;
+            for (int t = 0; t < 20; t++) norm.Step(0, 0, Do.Nothing, -1, 0, Do.Nothing, true);
+            double normDist = norm.Crabs[1].X - nx0;
+            return slowDist < normDist * 0.55 ? null : "slow=" + slowDist + " norm=" + normDist;
+        });
+        Check("reflector prism reflects projectiles at 1.5x but not melee", () =>
+        {
+            Fight f = Scene(70);
+            Run(f, 10, Do.Prism, Do.Nothing);
+            f.Spawn(Kind.Bullet, 134, 80, 5, -6, 0, 0, 1, 1);
+            Run(f, 25, Do.Nothing, Do.Nothing);
+            if (Lost(f, 0) > 0 || Lost(f, 1) <= 1.0) return "reflect failed: 0=" + Lost(f, 0) + " 1=" + Lost(f, 1);
+            Fight m = Scene(16);
+            Run(m, 10, Do.Prism, Do.Nothing);
+            for (int t = 0; t < 15; t++) m.Step(0, 0, Do.Nothing, 0, 0, Do.Light, t == 0);
+            return Lost(m, 0) > 0 ? null : "prism blocked melee";
         });
         Check("the same move again is weaker", () =>
         {
@@ -299,6 +388,26 @@ static class Tests
             foreach (MarkKind kind in new[] { MarkKind.Crack, MarkKind.Crater, MarkKind.Scorch, MarkKind.Dent, MarkKind.Frost })
                 if (!kinds.Contains(kind)) return "never left a " + kind;
             return null;
+        });
+        Check("both KO finishers play out, including spear impale with falling limbs", () =>
+        {
+            var school = new School(null, 5);
+            var show = new Show(320, 180, i => school.Stars[i], 7);
+            bool sawDive = false, sawImpale = false;
+            int maxLimbsLost = 0, maxLimbsOnFloor = 0;
+            for (int k = 0; k < 60 * 100 * 10 && show.Round < 11 && !(sawDive && sawImpale && maxLimbsLost == 6); k++)
+            {
+                show.Advance(1 / 60.0);
+                if (show.IsFinishing)
+                {
+                    if (show.FinishStyle == 0) sawDive = true;
+                    if (show.FinishStyle == 1 && show.IsImpaled) sawImpale = true;
+                    if (show.LimbsLost > maxLimbsLost) maxLimbsLost = show.LimbsLost;
+                    if (show.Limbs.Count > maxLimbsOnFloor) maxLimbsOnFloor = show.Limbs.Count;
+                }
+            }
+            return sawDive && sawImpale && maxLimbsLost == 6 && maxLimbsOnFloor >= 4
+                ? null : string.Format("dive={0} impale={1} lost={2} limbs={3}", sawDive, sawImpale, maxLimbsLost, maxLimbsOnFloor);
         });
 
         Check("practice makes better, from nothing", () =>
@@ -370,6 +479,53 @@ static class Tests
                     && again.Stars[0].SequenceEqual(school.Stars[0]) ? null : "not the same";
             }
             finally { File.Delete(path); }
+        });
+        Check("crabs do not spam the same move repeatedly", () =>
+        {
+            var school = new School(null, 11);
+            var mind = new Mind();
+            long repeats = 0, pairs = 0;
+            for (int seed = 1; seed <= 80; seed++)
+            {
+                Fight f = mind.Bout(school.Stars[0], school.Stars[1], seed, 1800, School.Heat, null);
+                for (int i = 0; i < 2; i++)
+                {
+                    if (f.Crabs[i].Attacks > 1)
+                    {
+                        repeats += f.Crabs[i].Repeats;
+                        pairs += f.Crabs[i].Attacks - 1;
+                    }
+                }
+            }
+            double rate = pairs > 0 ? (double)repeats / pairs : 1;
+            return rate < 0.18 ? null : "repeat rate was " + rate.ToString("0.0%");
+        });
+        Check("the two crabs show distinct styles", () =>
+        {
+            var school = new School(null, 12);
+            school.Stars[1] = (float[])school.Stars[0].Clone();
+            Report orange = Report.Of(school, 0, 120, 6);
+            Report blue = Report.Of(school, 1, 120, 6);
+            double orangeKit = orange.Used[(int)Move.Gravity] + orange.Used[(int)Move.Blink] + orange.Used[(int)Move.Meteor];
+            double blueOnOrange = blue.Used[(int)Move.Gravity] + blue.Used[(int)Move.Blink] + blue.Used[(int)Move.Meteor];
+            double blueKit = blue.Used[(int)Move.Chronos] + blue.Used[(int)Move.Prism] + blue.Used[(int)Move.Bolt];
+            double orangeOnBlue = orange.Used[(int)Move.Chronos] + orange.Used[(int)Move.Prism] + orange.Used[(int)Move.Bolt];
+            return orangeKit > blueOnOrange && blueKit > orangeOnBlue && orange.RepeatRate < 0.18 && blue.RepeatRate < 0.18
+                ? null : "styles too close: orangeKit=" + orangeKit + "/" + blueOnOrange + ", blueKit=" + blueKit + "/" + orangeOnBlue;
+        });
+        Check("each crab gets a separate curated win-focused coach prompt", () =>
+        {
+            var r = new Report { WinRate = 0.48, Seconds = 32, RepeatRate = 0.01, HpDiff = -1.5, CloseDealt = 9, RangedDealt = 12 };
+            r.Dealt[(int)Move.Fire] = 4.2;
+            r.Taken[(int)Move.Ice] = 5.1;
+            string sys0, ask0, sys1, ask1;
+            Trainer.BuildPrompt(0, r, "", out sys0, out ask0);
+            Trainer.BuildPrompt(1, r, "", out sys1, out ask1);
+            if (sys0 == sys1 || ask0 == ask1) return "prompts were identical";
+            if (!sys0.Contains("rushdown") || !sys1.Contains("control")) return "missing distinct coach roles";
+            if (!ask0.Contains("Offense profile") || !ask1.Contains("Control profile")) return "missing curated per-crab metrics";
+            if (sys0.Contains("worth copying") || sys1.Contains("worth copying")) return "still tells coach to copy rival";
+            return null;
         });
 
         Console.WriteLine(failed == 0 ? "all passed" : failed + " failed");
