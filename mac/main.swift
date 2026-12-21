@@ -95,13 +95,32 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         crab_close()
     }
 
-    // The trained brains come with the app; what they learn from then on is kept here.
+    // Reads the lesson count from a brain file header, or -1 if unreadable.
+    func lessonsIn(_ url: URL) -> Int32 {
+        guard let fh = try? FileHandle(forReadingFrom: url),
+              let data = try? fh.read(upToCount: 12),
+              data.count == 12 else { return -1 }
+        func int32LE(_ o: Int) -> Int32 {
+            return Int32(data[o]) | (Int32(data[o + 1]) << 8) | (Int32(data[o + 2]) << 16) | (Int32(data[o + 3]) << 24)
+        }
+        let magic = int32LE(0)
+        return (magic == 0x43524233 || magic == 0x43524234) ? int32LE(8) : -1
+    }
+
+    // The trained brains come with the app; upgrade local brains if the bundled ones have more lessons,
+    // otherwise keep what the crabs have already learned here.
     func prepareHome() {
         let brains = home.appendingPathComponent("fighters.dat")
         do {
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-            if !FileManager.default.fileExists(atPath: brains.path), let starter = Bundle.main.url(forResource: "starter", withExtension: "dat") {
-                try FileManager.default.copyItem(at: starter, to: brains)
+            if let starter = Bundle.main.url(forResource: "starter", withExtension: "dat") {
+                let have = FileManager.default.fileExists(atPath: brains.path) ? lessonsIn(brains) : -1
+                if have < lessonsIn(starter) {
+                    if FileManager.default.fileExists(atPath: brains.path) {
+                        try FileManager.default.removeItem(at: brains)
+                    }
+                    try FileManager.default.copyItem(at: starter, to: brains)
+                }
             }
         } catch { fail(error.localizedDescription) }
     }

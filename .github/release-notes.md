@@ -1,4 +1,12 @@
-Two pixel crabs fight to the death across your whole screen, and learn as they go. On Windows, Mac and now Android.
+Two pixel crabs fight to the death across your whole screen, and learn as they go. On Windows, Mac and Android.
+
+### What's new in 1.3.0
+
+- **7 shared magics:** Gravity Well (void pull + implosion), Chain Lightning (shock stun + bomb detonation), Mirror Clones (2 decoys), Meteor Swarm (barrage + burning craters), Chronos Bubble (60% enemy time slow), Reflector Prism (1.5x projectile reflect), and Phantom Blink (behind-enemy backstab + invulnerability).
+- **Speed-scaled weapon & spell damage:** Faster attacks deal lighter damage per hit; slower, heavier weapons and spells hit much harder.
+- **New KO finisher:** Spear Impale & Hang, where the victor hoists the loser on a spear while their limbs drop off one by one.
+- **Distinct styles & smarter coaching:** Orange and Blue fight with distinct kits, avoid move spam while allowing tactical follow-ups, and receive separate win-focused coaching briefs.
+- **Pre-trained starter brains:** Ships with trained LV13 / LV12 crabs (1,425 lessons). Re-installing upgrades older local brains with fewer lessons while keeping brains that have trained further.
 
 ### Windows
 

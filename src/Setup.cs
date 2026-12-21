@@ -47,8 +47,12 @@ static class Setup
         if (isWhole) StopApp();
         Directory.CreateDirectory(home);
         Unpack(App, Path.Combine(home, App));
-        // Brains that have gone on learning are worth more than the ones in the box.
-        if (!File.Exists(Path.Combine(home, Brains))) Unpack(Brains, Path.Combine(home, Brains));
+        // Upgrade to the bundled brains if this computer has none yet or fewer lessons;
+        // keep local brains that have already trained further.
+        string brainFile = Path.Combine(home, Brains);
+        int have = -1, bundled = TaughtIn(Assembly.GetExecutingAssembly().GetManifestResourceStream(Brains));
+        if (File.Exists(brainFile)) using (var s = File.OpenRead(brainFile)) have = TaughtIn(s);
+        if (have < bundled) Unpack(Brains, brainFile);
         string me = Assembly.GetExecutingAssembly().Location, remover = Path.Combine(home, Remover);
         if (!string.Equals(me, remover, StringComparison.OrdinalIgnoreCase)) File.Copy(me, remover, true);
         if (!isWhole) return;
@@ -92,6 +96,25 @@ static class Setup
     {
         return new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.Programs }
             .Select(f => Path.Combine(Environment.GetFolderPath(f), Name + ".lnk")).ToArray();
+    }
+
+    static int TaughtIn(Stream s)
+    {
+        if (s == null) return -1;
+        var b = new byte[12];
+        int got = 0;
+        using (s)
+        {
+            while (got < 12)
+            {
+                int n = s.Read(b, got, 12 - got);
+                if (n <= 0) return -1;
+                got += n;
+            }
+        }
+        int magic = BitConverter.ToInt32(b, 0);
+        int taught = BitConverter.ToInt32(b, 8);
+        return magic == 0x43524233 || magic == 0x43524234 ? taught : -1;
     }
 
     static void Unpack(string name, string path)

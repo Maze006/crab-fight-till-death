@@ -24,13 +24,31 @@ namespace CrabFight.Droid
         public static bool IsPaused, IsOnBattery;
         static readonly string[] SizeNames = { "Small", "Medium", "Large" };
 
+        static int TaughtIn(Stream s)
+        {
+            var b = new byte[12];
+            int got = 0;
+            while (got < 12)
+            {
+                int n = s.Read(b, got, 12 - got);
+                if (n <= 0) return -1;
+                got += n;
+            }
+            int magic = BitConverter.ToInt32(b, 0);
+            int taught = BitConverter.ToInt32(b, 8);
+            return magic == 0x43524233 || magic == 0x43524234 ? taught : -1;
+        }
+
         public static void Open(Context context)
         {
             if (settings != null) return;
             string home = context.FilesDir.AbsolutePath;
             string brains = System.IO.Path.Combine(home, "fighters.dat");
-            // The trained brains come with the app; what they learn from then on is kept here.
-            if (!File.Exists(brains))
+            // The trained brains come with the app; upgrade local brains if the bundled ones have more lessons.
+            int have = -1, bundled = -1;
+            using (Stream s = context.Assets.Open("starter.dat")) bundled = TaughtIn(s);
+            if (File.Exists(brains)) using (Stream s = File.OpenRead(brains)) have = TaughtIn(s);
+            if (have < bundled)
                 using (Stream from = context.Assets.Open("starter.dat"))
                 using (FileStream to = File.Create(brains)) from.CopyTo(to);
             density = context.Resources.DisplayMetrics.Density;
