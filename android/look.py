@@ -13,7 +13,17 @@ def read(path):
 def near(r, g, b, want, slack):
     return abs(r - want[0]) <= slack and abs(g - want[1]) <= slack and abs(b - want[2]) <= slack
 
-if sys.argv[1] == "top":
+if sys.argv[1] == "thumb":
+    # A quarter-size PNG, printed as base64 so that the picture can be read back from the log.
+    import base64, zlib
+    w, h, px = read(sys.argv[2])
+    tw, th = w // 4, h // 4
+    rows = b"".join(b"\x00" + bytes(px[((y * 4) * w + x * 4) * 4 + c] for x in range(tw) for c in range(3)) for y in range(th))
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", tw, th, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b"")
+    print("THUMB " + sys.argv[2] + " " + base64.b64encode(png).decode())
+elif sys.argv[1] == "top":
     from collections import Counter
     w, h, px = read(sys.argv[2])
     c = Counter((px[i], px[i + 1], px[i + 2]) for i in range(0, w * h * 4, 12))

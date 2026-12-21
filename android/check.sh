@@ -32,13 +32,20 @@ echo "Home screen: $(python3 android/look.py top $OUT/home.raw)"
 
 adb logcat -c
 adb shell am start -W -n $APP/.MainActivity || fail "start"
-sleep 25
+sleep 20
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null
-shot app
-read orange blue red rx ry < <(python3 android/look.py colors $OUT/app.raw)
-echo "In the app: $orange orange and $blue blue pixels"
-echo "  $(python3 android/look.py top $OUT/app.raw)"
-[ "$orange" -gt 150 ] && [ "$blue" -gt 150 ] || fail "no crabs in the app"
+# Three looks a few seconds apart, as a crab can be off in a corner or knocked out for a moment.
+most_orange=0; most_blue=0
+for n in 1 2 3; do
+  shot app$n
+  read orange blue red rx ry < <(python3 android/look.py colors $OUT/app$n.raw)
+  echo "In the app, look $n: $orange orange and $blue blue pixels"
+  [ "$orange" -gt "$most_orange" ] && most_orange=$orange
+  [ "$blue" -gt "$most_blue" ] && most_blue=$blue
+  sleep 4
+done
+python3 android/look.py thumb $OUT/app2.raw
+[ "$most_orange" -gt 150 ] && [ "$most_blue" -gt 150 ] || fail "no crabs in the app"
 adb logcat -d -s CrabFight:I | tail -3
 
 # Over other apps, as allowed in Settings
@@ -53,6 +60,7 @@ shot over
 read orange blue red rx ry < <(python3 android/look.py colors $OUT/over.raw)
 changed=$(python3 android/look.py differ $OUT/home.raw $OUT/over.raw)
 echo "Over the home screen: $changed pixels changed, STOP button $red pixels at $rx,$ry"
+python3 android/look.py thumb $OUT/over.raw
 adb shell dumpsys activity services $APP | grep -q CrabService || fail "the service isn't running"
 [ "$changed" -gt 1500 ] || fail "no crabs over the home screen"
 [ "$red" -gt 100 ] || fail "no STOP button"
@@ -66,6 +74,7 @@ shot stopped
 if adb shell dumpsys activity services $APP | grep -q "ServiceRecord.*CrabService"; then fail "STOP didn't end it"; fi
 read orange blue red rx ry < <(python3 android/look.py colors $OUT/stopped.raw)
 echo "After STOP: STOP button $red pixels"
+python3 android/look.py thumb $OUT/stopped.raw
 [ "$red" -lt 50 ] || fail "the STOP button is still there"
 
 adb logcat -d > $OUT/logcat.txt
