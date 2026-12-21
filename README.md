@@ -60,7 +60,7 @@ mac/build.sh                                 builds mac/build/CrabFight.dmg
 dotnet run --project mac/tests -c Release    runs the tests
 ```
 
-Every push is built, tested and played on an Apple silicon and an Intel Mac by [GitHub Actions](.github/workflows/mac.yml). Pushing a tag like `v1.1.0` builds both apps and publishes them as a release ([release.yml](.github/workflows/release.yml)).
+Every push is built, tested and played on an Apple silicon and an Intel Mac by [GitHub Actions](.github/workflows/mac.yml). Pushing to the `release` branch builds both apps and publishes them as a release ([release.yml](.github/workflows/release.yml)).
 
 | File | What it does |
 | --- | --- |
