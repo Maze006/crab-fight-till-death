@@ -1,0 +1,52 @@
+name: Mac app
+on:
+  push:
+    branches: [main, mac]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # An Apple silicon Mac, and an Intel one.
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Test the fight
+        run: dotnet run --project mac/tests/CrabTests.csproj -c Release
+      - name: Build the app
+        run: bash mac/build.sh
+      - name: Look at what was built
+        run: |
+          lipo -archs "mac/build/Crab Fight.app/Contents/MacOS/Crab Fight"
+          otool -l "mac/build/Crab Fight.app/Contents/Frameworks/libcrab.dylib" | grep minos
+          otool -L "mac/build/Crab Fight.app/Contents/Frameworks/libcrab.dylib"
+      - name: Play it from the disk image
+        run: |
+          mkdir -p check
+          hdiutil attach -quiet -mountpoint /tmp/crab mac/build/CrabFight.dmg
+          cp -R "/tmp/crab/Crab Fight.app" check/
+          hdiutil detach -quiet /tmp/crab
+          (sleep 15; screencapture -x check/screen.png || true) &
+          "check/Crab Fight.app/Contents/MacOS/Crab Fight" --home "$PWD/check/home" --check "$PWD/check" || echo "ended with $?"
+          wait
+          cat check/check.txt; echo; ls -l check/home; cat check/home/settings.txt
+          grep -q "all passed" check/check.txt
+          grep -q "stop button ends the app" check/check.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.os }}
+          path: |
+            mac/build/CrabFight.dmg
+            check/*.png
+            check/*.txt

@@ -10,7 +10,6 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Text;
-using System.Web.Script.Serialization;
 
 namespace CrabFight
 {
@@ -83,10 +82,13 @@ namespace CrabFight
             using (var reader = new StreamReader(reply.GetResponseStream(), Encoding.UTF8)) return reader.ReadToEnd();
         }
 
+        // "hf.co/someone/Name-GGUF:Q4" is a mouthful; the last part tells them apart.
+        public static string ShortName(string model) { return model.Substring(model.LastIndexOf('/') + 1); }
+
         // The models Ollama has on this computer, the smallest first.
         public static List<string> Installed()
         {
-            var json = (IDictionary<string, object>)new JavaScriptSerializer().DeserializeObject(Ask("/api/tags", null, 5));
+            var json = (IDictionary<string, object>)Json.Read(Ask("/api/tags", null, 5));
             return ((IEnumerable)json["models"]).Cast<IDictionary<string, object>>()
                 .OrderBy(m => Convert.ToDouble(m["size"], CultureInfo.InvariantCulture)).Select(m => (string)m["name"]).ToList();
         }
@@ -150,8 +152,7 @@ namespace CrabFight
                         new Dictionary<string, object> { { "role", "system" }, { "content", system } },
                         new Dictionary<string, object> { { "role", "user" }, { "content", ask } } } }
                 };
-                var json = new JavaScriptSerializer();
-                var reply = (IDictionary<string, object>)json.DeserializeObject(Ask("/api/chat", json.Serialize(body), 180));
+                var reply = (IDictionary<string, object>)Json.Read(Ask("/api/chat", Json.Write(body), 180));
                 Lessons plan = Read((string)((IDictionary<string, object>)reply["message"])["content"]);
                 history[side] = "note \"" + plan.Note + "\", weights " + string.Join(", ", Enumerable.Range(0, 17).Select(m => moves[m] + " " + plan.Worth[m].ToString("0.#", CultureInfo.InvariantCulture)))
                     + ". Win rate before it: " + r.WinRate.ToString("0%", CultureInfo.InvariantCulture) + ".";
@@ -170,7 +171,7 @@ namespace CrabFight
         // Its answer is only ever numbers within bounds and a few plain words.
         public static Lessons Read(string text)
         {
-            var answer = (IDictionary<string, object>)new JavaScriptSerializer().DeserializeObject(text);
+            var answer = (IDictionary<string, object>)Json.Read(text);
             var weights = (IDictionary<string, object>)answer["weights"];
             var plan = new Lessons { Haste = Bound(answer["haste"], 2) };
             for (int m = 0; m < 17; m++)

@@ -5,3 +5,7 @@ fighters.dat
 fighters.dat.new
 brains.dat
 settings.txt
+# Built for the Mac.
+mac/build/
+bin/
+obj/

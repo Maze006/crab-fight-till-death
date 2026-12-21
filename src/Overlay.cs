@@ -4,7 +4,6 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
-using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -51,42 +50,6 @@ namespace CrabFight
         [DllImport("dwmapi")] public static extern int DwmGetWindowAttribute(IntPtr window, int which, out Rect value, int size);
         [DllImport("winmm")] public static extern int timeBeginPeriod(int ms);
         [DllImport("winmm")] public static extern int timeEndPeriod(int ms);
-    }
-
-    public sealed class Settings
-    {
-        public double Scale = 6;
-        public bool IsOnTop = true, IsLearning = true;
-        public int WinsA, WinsB;
-        public string Model = "qwen3.5:9b"; // the trainer; any model Ollama has will do
-        readonly string path;
-
-        public Settings(string path)
-        {
-            this.path = path;
-            if (!File.Exists(path)) return;
-            foreach (string line in File.ReadAllLines(path))
-            {
-                string[] pair = line.Split('=');
-                double v;
-                if (pair.Length == 2 && pair[0] == "trainer") Model = pair[1];
-                if (pair.Length != 2 || !double.TryParse(pair[1], NumberStyles.Float, CultureInfo.InvariantCulture, out v)) continue;
-                if (pair[0] == "size" && v >= 2 && v <= 16) Scale = v;
-                if (pair[0] == "ontop") IsOnTop = v != 0;
-                if (pair[0] == "learn") IsLearning = v != 0;
-                if (pair[0] == "orange") WinsA = (int)v;
-                if (pair[0] == "blue") WinsB = (int)v;
-            }
-        }
-
-        public void Save()
-        {
-            File.WriteAllLines(path, new[]
-            {
-                "size=" + Scale.ToString(CultureInfo.InvariantCulture), "ontop=" + (IsOnTop ? 1 : 0), "learn=" + (IsLearning ? 1 : 0),
-                "orange=" + WinsA, "blue=" + WinsB, "trainer=" + Model
-            });
-        }
     }
 
     // The red button at the top right: there whenever the app is, and the one
@@ -161,12 +124,8 @@ namespace CrabFight
             trainerNews = new ToolStripMenuItem { Enabled = false };
         readonly ToolStripMenuItem pause = new ToolStripMenuItem("Pause");
         Rectangle area;
-        IntPtr dc, bitmap, bits, floor;
-        Canvas canvas, ground; // ground: the marks the fight leaves, kept under everything
-        int marksShown;
-        double lastMarks;
-        Show show;
-        Painter painter;
+        IntPtr dc, bitmap, bits;
+        Picture picture;
         double lastFrame, lastLook = -1;
         bool isPaused, isCovered;
         public int Frames;
@@ -189,7 +148,7 @@ namespace CrabFight
             timer.Tick += delegate { Frame(); };
         }
 
-        public Show Stage { get { return show; } }
+        public Show Stage { get { return picture.Show; } }
 
         protected override bool ShowWithoutActivation { get { return true; } }
 
@@ -229,19 +188,17 @@ namespace CrabFight
 
         void Keep()
         {
-            settings.WinsA = show.Wins[0];
-            settings.WinsB = show.Wins[1];
-            try { settings.Save(); }
-            catch (IOException) { } // the score is not worth stopping a fight over
-            catch (UnauthorizedAccessException) { }
+            settings.WinsA = picture.Show.Wins[0];
+            settings.WinsB = picture.Show.Wins[1];
+            settings.Save();
         }
 
         void FreePicture()
         {
             if (dc != IntPtr.Zero) Native.DeleteDC(dc);
             if (bitmap != IntPtr.Zero) Native.DeleteObject(bitmap);
-            if (floor != IntPtr.Zero) Marshal.FreeHGlobal(floor);
-            dc = bitmap = floor = IntPtr.Zero;
+            if (picture != null) picture.Dispose();
+            dc = bitmap = IntPtr.Zero;
         }
 
         // The picture and the fight, made to the screen's size.
@@ -253,15 +210,7 @@ namespace CrabFight
             bitmap = Native.CreateDIBSection(dc, ref info, 0, out bits, IntPtr.Zero, 0);
             if (bitmap == IntPtr.Zero) throw new InvalidOperationException("Windows would not make a picture the size of the screen.");
             Native.SelectObject(dc, bitmap);
-            floor = Marshal.AllocHGlobal(new IntPtr(area.Width * 4L * area.Height));
-            ground = new Canvas(floor, IntPtr.Zero, area.Width, area.Height, settings.Scale);
-            canvas = new Canvas(bits, floor, area.Width, area.Height, settings.Scale);
-            marksShown = 0;
-            Show old = show;
-            show = new Show(area.Width / settings.Scale, area.Height / settings.Scale, i => coach.School.Stars[i], Environment.TickCount);
-            show.Wins[0] = old != null ? old.Wins[0] : settings.WinsA;
-            show.Wins[1] = old != null ? old.Wins[1] : settings.WinsB;
-            painter = new Painter(canvas, show);
+            picture = new Picture(bits, area.Width, area.Height, settings, coach, picture);
             Present(true);
         }
 
@@ -279,7 +228,7 @@ namespace CrabFight
             if (passed < 0.0145) return; // some 60 pictures a second is plenty
             lastFrame = now;
             if (isPaused || isCovered) return;
-            show.Advance(passed);
+            picture.Show.Advance(passed);
             Present(false);
             Frames++;
             DrawSeconds += watch.Elapsed.TotalSeconds - now;
@@ -288,19 +237,8 @@ namespace CrabFight
         // Paints, and hands Windows only the part that changed.
         unsafe void Present(bool isWhole)
         {
-            if (!isCovered) ShowMarks();
-            int left = canvas.Left, top = canvas.Top, right = canvas.Right, bottom = canvas.Bottom;
-            canvas.Clear();
-            if (!isCovered)
-            {
-                painter.Draw();
-                painter.DrawCard(coach.School.Levels[0], coach.School.Levels[1], coach.Notes[0], coach.Notes[1]);
-            }
-            var dirty = new Native.Rect
-            {
-                Left = Math.Min(left, canvas.Left), Top = Math.Min(top, canvas.Top),
-                Right = Math.Max(right, canvas.Right), Bottom = Math.Max(bottom, canvas.Bottom)
-            };
+            if (isCovered) picture.Wipe(); else picture.Paint();
+            var dirty = new Native.Rect { Left = picture.Left, Top = picture.Top, Right = picture.Right, Bottom = picture.Bottom };
             if (isWhole) dirty = new Native.Rect { Right = area.Width, Bottom = area.Height };
             if (dirty.Left >= dirty.Right || dirty.Top >= dirty.Bottom) return;
             var at = new Native.Pt(area.Left, area.Top);
@@ -313,20 +251,6 @@ namespace CrabFight
                 SourceAt = (IntPtr)(&from), Blend = (IntPtr)(&blend), Flags = 2, Dirty = (IntPtr)(&dirty)
             };
             Native.UpdateLayeredWindowIndirect(Handle, ref info);
-        }
-
-        // Repaints the floor when a mark is made, and now and then as marks fade.
-        void ShowMarks()
-        {
-            bool isNew = show.MarksChanged != marksShown;
-            double since = show.Clock - lastMarks;
-            if (since >= 0 && (since < 0.08 || (!isNew && (since < 0.5 || show.Marks.Count == 0)))) return;
-            lastMarks = show.Clock;
-            marksShown = show.MarksChanged;
-            int left = ground.Left, top = ground.Top, right = ground.Right, bottom = ground.Bottom;
-            ground.Clear();
-            Painter.DrawMarks(ground, show);
-            canvas.Touch(Math.Min(left, ground.Left), Math.Min(top, ground.Top), Math.Max(right, ground.Right), Math.Max(bottom, ground.Bottom));
         }
 
         static string ClassOf(IntPtr window)
@@ -353,14 +277,12 @@ namespace CrabFight
             Place();
             bool wasCovered = isCovered;
             isCovered = settings.IsOnTop && IsFullScreen(Native.GetForegroundWindow());
-            if (isCovered && !wasCovered) { ground.Clear(); lastMarks = double.MaxValue; canvas.Touch(0, 0, area.Width, area.Height); Present(true); }
+            if (isCovered && !wasCovered) Present(true);
             bool isOnBattery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
             coach.IsHeld = isPaused || isCovered || isOnBattery;
-            School school = coach.School;
-            news.Text = string.Format("Orange LV{0}, {1} wins   |   Blue LV{2}, {3} wins", school.Levels[0], show.Wins[0], school.Levels[1], show.Wins[1]);
-            coachNews.Text = (coach.Trouble != null ? "Practice stopped: " + coach.Trouble : !coach.IsOn ? "Practice is off" : isOnBattery ? "Practice waits for the charger"
-                : coach.IsHeld ? "Practice is resting" : "Practising in the background") + "   (" + school.Taught.ToString("N0") + " lessons)";
-            trainerNews.Text = coach.Trainer.Trouble == null ? "Trainer: " + ShortName(coach.Trainer.InUse) + ", on this computer" : "Trainer: " + coach.Trainer.Trouble;
+            news.Text = picture.Score();
+            coachNews.Text = picture.PracticeNews(isOnBattery);
+            trainerNews.Text = picture.TrainerNews();
             pause.Checked = isPaused;
         }
 
@@ -372,9 +294,6 @@ namespace CrabFight
             if (Native.DwmGetWindowAttribute(window, 9, out r, 16) != 0) return false;
             return r.Left <= area.Left && r.Top <= area.Top && r.Right >= area.Right && r.Bottom >= area.Bottom;
         }
-
-        // "hf.co/someone/Name-GGUF:Q4" is a mouthful; the last part tells them apart.
-        static string ShortName(string model) { return model.Substring(model.LastIndexOf('/') + 1); }
 
         // Asks Ollama what it has, without keeping the menu waiting for the answer.
         void FindTrainers(ToolStripMenuItem list)
@@ -393,7 +312,7 @@ namespace CrabFight
         void ListTrainers(ToolStripMenuItem list, string[] models, string otherwise)
         {
             list.DropDownItems.Clear();
-            foreach (string model in models) AddTrainer(list, ShortName(model), model);
+            foreach (string model in models) AddTrainer(list, Trainer.ShortName(model), model);
             if (models.Length == 0) list.DropDownItems.Add(new ToolStripMenuItem(otherwise) { Enabled = false });
             list.DropDownItems.Add(new ToolStripSeparator());
             AddTrainer(list, "None (practise alone)", "");
@@ -420,7 +339,7 @@ namespace CrabFight
             menu.Items.Add(new ToolStripSeparator());
             pause.Click += delegate { isPaused = !isPaused; LookAround(); };
             menu.Items.Add(pause);
-            menu.Items.Add("New round", null, delegate { show.NewRound(show.Fight.W, show.Fight.H); });
+            menu.Items.Add("New round", null, delegate { picture.Show.NewRound(picture.Show.Fight.W, picture.Show.Fight.H); });
             var size = new ToolStripMenuItem("Size");
             foreach (var choice in new[] { Tuple.Create("Small", 4.0), Tuple.Create("Medium", 6.0), Tuple.Create("Large", 8.0) })
             {
