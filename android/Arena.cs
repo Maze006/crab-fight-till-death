@@ -36,7 +36,7 @@ namespace CrabFight.Droid
             density = context.Resources.DisplayMetrics.Density;
             settings = new Settings(System.IO.Path.Combine(home, "settings.txt"), Sizes()[1]);
             settings.Model = ""; // a phone has no Ollama: the crabs practise alone
-            var school = new School(brains, Environment.TickCount);
+            var school = new School(brains, System.Environment.TickCount);
             coach = new Coach(school, new Trainer(settings.Model)) { IsOn = settings.IsLearning };
         }
 
