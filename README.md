@@ -16,7 +16,7 @@ Two pixel crabs fight to the death across your whole screen, on Windows or Mac, 
 
 ### Mac
 
-The Mac app isn't in a release yet. Until it is, [build it yourself](#build-it-yourself), or, if you're signed in to GitHub, download `CrabFight.dmg` from the latest **Mac app** run on the [Actions page](https://github.com/Maze006/crab-fight-till-death/actions/workflows/mac.yml). Open it, drag **Crab Fight** onto **Applications**, and open it from there.
+**[Download CrabFight.dmg](https://github.com/Maze006/crab-fight-till-death/releases/latest/download/CrabFight.dmg)**, open it, drag **Crab Fight** onto **Applications**, and open it from there.
 
 - Works on Apple silicon and Intel Macs with macOS 14 or newer.
 - The app isn't signed with an Apple certificate, so the first time macOS will refuse to open it. If you trust it, go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. You only need to do this once.
@@ -60,7 +60,7 @@ mac/build.sh                                 builds mac/build/CrabFight.dmg
 dotnet run --project mac/tests -c Release    runs the tests
 ```
 
-Every push is built, tested and played on an Apple silicon and an Intel Mac by [GitHub Actions](.github/workflows/mac.yml).
+Every push is built, tested and played on an Apple silicon and an Intel Mac by [GitHub Actions](.github/workflows/mac.yml). Pushing a tag like `v1.1.0` builds both apps and publishes them as a release ([release.yml](.github/workflows/release.yml)).
 
 | File | What it does |
 | --- | --- |
