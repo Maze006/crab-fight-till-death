@@ -1,0 +1,35 @@
+# Looks at raw screenshots from `adb exec-out screencap`, for check.sh.
+#   look.py colors SHOT        how many pixels are crab orange, crab blue and STOP red, and where the red is
+#   look.py differ SHOT OTHER  how many pixels differ clearly between two shots
+import struct, sys
+
+def read(path):
+    data = open(path, "rb").read()
+    w, h = struct.unpack("<II", data[:8])
+    head = len(data) - w * h * 4
+    return w, h, memoryview(data)[head:]
+
+def near(r, g, b, want, slack):
+    return abs(r - want[0]) <= slack and abs(g - want[1]) <= slack and abs(b - want[2]) <= slack
+
+if sys.argv[1] == "colors":
+    w, h, px = read(sys.argv[2])
+    orange = blue = red = 0
+    rx = ry = 0
+    for i in range(0, w * h * 4, 8):  # every other pixel is plenty
+        r, g, b = px[i], px[i + 1], px[i + 2]
+        if near(r, g, b, (0xd9, 0x77, 0x57), 14): orange += 1
+        elif near(r, g, b, (0x5b, 0x9b, 0xd5), 14): blue += 1
+        elif near(r, g, b, (209, 33, 33), 12) or near(r, g, b, (240, 61, 51), 12):
+            red += 1
+            rx += (i // 4) % w
+            ry += (i // 4) // w
+    where = "%d %d" % (rx // red, ry // red) if red else "0 0"
+    print(orange, blue, red, where)
+else:
+    w, h, a = read(sys.argv[2])
+    _, _, b = read(sys.argv[3])
+    count = 0
+    for i in range(0, w * h * 4, 8):
+        if abs(a[i] - b[i]) + abs(a[i + 1] - b[i + 1]) + abs(a[i + 2] - b[i + 2]) > 60: count += 1
+    print(count)
