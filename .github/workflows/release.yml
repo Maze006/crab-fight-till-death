@@ -1,5 +1,5 @@
 name: Release
-# Pushing to the release branch builds and tests both apps, then publishes them as a release
+# Pushing to the release branch builds and tests the apps, then publishes them as a release
 # named after the version in mac/Info.plist, if there is none of that version yet.
 on:
   push:
@@ -44,8 +44,32 @@ jobs:
           name: mac
           path: mac/build/CrabFight.dmg
 
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: '17'
+      - name: Build the app
+        run: |
+          dotnet workload install android
+          dotnet build android/CrabFight.Android.csproj -t:InstallAndroidDependencies -f net10.0-android \
+            -p:AndroidSdkDirectory="$ANDROID_HOME" -p:AcceptAndroidSDKLicenses=True
+          dotnet publish android/CrabFight.Android.csproj -c Release -o android/out -p:AndroidSdkDirectory="$ANDROID_HOME"
+          cp android/out/*-Signed.apk CrabFight.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: CrabFight.apk
+
   publish:
-    needs: [windows, mac]
+    needs: [windows, mac, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -60,5 +84,5 @@ jobs:
         run: |
           VERSION=$(grep -A1 CFBundleShortVersionString mac/Info.plist | grep -o '[0-9][0-9.]*' | head -1)
           if gh release view "v$VERSION" > /dev/null 2>&1; then echo "v$VERSION is already out"; exit 0; fi
-          gh release create "v$VERSION" dist/windows/CrabFightSetup.exe dist/mac/CrabFight.dmg \
+          gh release create "v$VERSION" dist/windows/CrabFightSetup.exe dist/mac/CrabFight.dmg dist/android/CrabFight.apk \
             --target "$GITHUB_SHA" --title "Crab Fight $VERSION" --notes-file .github/release-notes.md
