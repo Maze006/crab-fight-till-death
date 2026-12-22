@@ -851,7 +851,7 @@ namespace CrabFight
         }
 
         // Shown as a round begins: who is fighting, and how far each has come.
-        public void DrawCard(int levelA, int levelB, string noteA, string noteB)
+        public void DrawCard(int levelA, int levelB, string noteA, string noteB, string tagA = "", string tagB = "")
         {
             Fight f = show.Fight;
             double age = f.Tick / 30.0, part = Math.Min(Math.Min(1, age * 3), (3.6 - age) * 2);
@@ -860,14 +860,15 @@ namespace CrabFight
             uint shade = Canvas.Faint(0xff202020, part);
             string round = "ROUND " + show.Round, score = show.Wins[0] + " - " + show.Wins[1];
             WriteShadowed(round, mid - Width(round, 3) / 2, y, 3, Canvas.Faint(0xfffff8ee, part), shade);
-            string a = Show.Names[0] + " LV" + levelA, b = Show.Names[1] + " LV" + levelB;
+            string a = (tagA != "" ? tagA.ToUpperInvariant() + " " : "") + Show.Names[0] + " LV" + levelA;
+            string b = (tagB != "" ? tagB.ToUpperInvariant() + " " : "") + Show.Names[1] + " LV" + levelB;
             double gap = Width(score, 2) / 2 + 8;
             WriteShadowed(score, mid - Width(score, 2) / 2, y - 15, 2, Canvas.Faint(0xffffe28a, part), shade);
             WriteShadowed(a, mid - gap - Width(a, 2), y - 15, 2, Canvas.Faint(Show.Body[0], part), shade);
             WriteShadowed(b, mid + gap, y - 15, 2, Canvas.Faint(Show.Body[1], part), shade);
             // What the trainer last called out to each.
-            if (noteA != "") WriteShadowed("TRAINER TO " + a.Split(' ')[0] + " - " + noteA, mid - Width("TRAINER TO ORANGE - " + noteA, 1) / 2, y - 24, 1, Canvas.Faint(Show.Body[0], part), shade);
-            if (noteB != "") WriteShadowed("TRAINER TO " + b.Split(' ')[0] + " - " + noteB, mid - Width("TRAINER TO BLUE - " + noteB, 1) / 2, y - 32, 1, Canvas.Faint(Show.Body[1], part), shade);
+            if (noteA != "") WriteShadowed("TRAINER TO ORANGE - " + noteA, mid - Width("TRAINER TO ORANGE - " + noteA, 1) / 2, y - 24, 1, Canvas.Faint(Show.Body[0], part), shade);
+            if (noteB != "") WriteShadowed("TRAINER TO BLUE - " + noteB, mid - Width("TRAINER TO BLUE - " + noteB, 1) / 2, y - 32, 1, Canvas.Faint(Show.Body[1], part), shade);
         }
     }
 }

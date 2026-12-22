@@ -114,7 +114,7 @@ static class Setup
         }
         int magic = BitConverter.ToInt32(b, 0);
         int taught = BitConverter.ToInt32(b, 8);
-        return magic == 0x43524233 || magic == 0x43524234 ? taught : -1;
+        return magic == 0x43524233 || magic == 0x43524234 || magic == 0x43524235 ? taught : -1;
     }
 
     static void Unpack(string name, string path)

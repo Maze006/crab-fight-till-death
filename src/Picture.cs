@@ -14,6 +14,9 @@ namespace CrabFight
         readonly Canvas canvas, ground; // ground: the marks the fight leaves, kept under everything
         readonly Painter painter;
         readonly Coach coach;
+        readonly float[][] guestBrains = new float[2][];
+        readonly int[] guestLevels = new int[2];
+        readonly string[] guestTags = { "", "" };
         IntPtr floor;
         int marksShown;
         double lastMarks;
@@ -24,14 +27,36 @@ namespace CrabFight
             Wide = wide;
             Tall = tall;
             this.coach = coach;
+            if (old != null)
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    guestBrains[i] = old.guestBrains[i];
+                    guestLevels[i] = old.guestLevels[i];
+                    guestTags[i] = old.guestTags[i];
+                }
+            }
             floor = Marshal.AllocHGlobal(new IntPtr(wide * 4L * tall));
             ground = new Canvas(floor, IntPtr.Zero, wide, tall, settings.Scale);
             canvas = new Canvas(bits, floor, wide, tall, settings.Scale);
-            Show = new Show(wide / settings.Scale, tall / settings.Scale, i => coach.School.Stars[i], Environment.TickCount);
+            Show = new Show(wide / settings.Scale, tall / settings.Scale, i => guestBrains[i] ?? coach.School.Stars[i], Environment.TickCount);
             Show.Wins[0] = old != null ? old.Show.Wins[0] : settings.WinsA;
             Show.Wins[1] = old != null ? old.Show.Wins[1] : settings.WinsB;
             painter = new Painter(canvas, Show);
         }
+
+        public bool IsExhibition { get { return guestBrains[0] != null || guestBrains[1] != null; } }
+
+        // Sets either or both corners to a saved snapshot brain (null = live brain), and starts a fresh round.
+        public void SetMatchup(float[] brainA, int levelA, string tagA, float[] brainB, int levelB, string tagB)
+        {
+            guestBrains[0] = brainA; guestLevels[0] = levelA; guestTags[0] = tagA ?? "";
+            guestBrains[1] = brainB; guestLevels[1] = levelB; guestTags[1] = tagB ?? "";
+            Show.NewRound(Show.Fight.W, Show.Fight.H);
+        }
+
+        int LevelOf(int i) { return guestBrains[i] != null ? guestLevels[i] : coach.School.Levels[i]; }
+        string NoteOf(int i) { return guestBrains[i] != null ? "" : coach.Notes[i]; }
 
         public void Dispose()
         {
@@ -61,7 +86,7 @@ namespace CrabFight
             if (isDrawn)
             {
                 painter.Draw();
-                painter.DrawCard(coach.School.Levels[0], coach.School.Levels[1], coach.Notes[0], coach.Notes[1]);
+                painter.DrawCard(LevelOf(0), LevelOf(1), NoteOf(0), NoteOf(1), guestTags[0], guestTags[1]);
             }
             Left = Math.Min(left, canvas.Left);
             Top = Math.Min(top, canvas.Top);
@@ -87,8 +112,9 @@ namespace CrabFight
 
         public string Score()
         {
-            int[] levels = coach.School.Levels;
-            return string.Format("Orange LV{0}, {1} wins   |   Blue LV{2}, {3} wins", levels[0], Show.Wins[0], levels[1], Show.Wins[1]);
+            string a = (guestTags[0] != "" ? guestTags[0] + " " : "") + "Orange LV" + LevelOf(0);
+            string b = (guestTags[1] != "" ? guestTags[1] + " " : "") + "Blue LV" + LevelOf(1);
+            return string.Format("{0}, {1} wins   |   {2}, {3} wins", a, Show.Wins[0], b, Show.Wins[1]);
         }
 
         public string PracticeNews(bool isOnBattery)

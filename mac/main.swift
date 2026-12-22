@@ -104,7 +104,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return Int32(data[o]) | (Int32(data[o + 1]) << 8) | (Int32(data[o + 2]) << 16) | (Int32(data[o + 3]) << 24)
         }
         let magic = int32LE(0)
-        return (magic == 0x43524233 || magic == 0x43524234) ? int32LE(8) : -1
+        return (magic == 0x43524233 || magic == 0x43524234 || magic == 0x43524235) ? int32LE(8) : -1
     }
 
     // The trained brains come with the app; upgrade local brains if the bundled ones have more lessons,

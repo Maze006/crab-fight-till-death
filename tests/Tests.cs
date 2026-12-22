@@ -316,7 +316,7 @@ static class Tests
             }
             return craters >= 2 && Lost(f, 1) > 2 ? null : "craters=" + craters + " lost=" + Lost(f, 1);
         });
-        Check("chronos bubble slows the rival and their shots by 60%", () =>
+        Check("chronos bubble slows the rival and their shots by 50%", () =>
         {
             Fight f = Scene(35);
             Run(f, 14, Do.Chronos, Do.Nothing);
@@ -327,9 +327,9 @@ static class Tests
             double nx0 = norm.Crabs[1].X;
             for (int t = 0; t < 20; t++) norm.Step(0, 0, Do.Nothing, -1, 0, Do.Nothing, true);
             double normDist = norm.Crabs[1].X - nx0;
-            return slowDist < normDist * 0.55 ? null : "slow=" + slowDist + " norm=" + normDist;
+            return slowDist < normDist * 0.62 ? null : "slow=" + slowDist + " norm=" + normDist;
         });
-        Check("reflector prism reflects projectiles at 1.5x but not melee", () =>
+        Check("reflector prism reflects projectiles at 1.35x but not melee", () =>
         {
             Fight f = Scene(70);
             Run(f, 10, Do.Prism, Do.Nothing);
@@ -340,6 +340,28 @@ static class Tests
             Run(m, 10, Do.Prism, Do.Nothing);
             for (int t = 0; t < 15; t++) m.Step(0, 0, Do.Nothing, 0, 0, Do.Light, t == 0);
             return Lost(m, 0) > 0 ? null : "prism blocked melee";
+        });
+        Check("every spell has a cooldown scaled to its advantage", () =>
+        {
+            // Verify cooldowns scale upward with tactical advantage.
+            Move[] order = { Move.Gust, Move.Ice, Move.Fire, Move.Bolt, Move.Gravity, Move.Prism, Move.Chronos, Move.Meteor, Move.Heal };
+            for (int k = 1; k < order.Length; k++)
+                if (Fight.CooldownOf(order[k]) <= Fight.CooldownOf(order[k - 1]))
+                    return order[k - 1] + " (" + Fight.CooldownOf(order[k - 1]) + ") >= " + order[k] + " (" + Fight.CooldownOf(order[k]) + ")";
+            if (Fight.CooldownOf(Move.Blink) != Fight.CooldownOf(Move.Gravity) || Fight.CooldownOf(Move.Clones) != Fight.CooldownOf(Move.Gravity))
+                return "high-impact tier mismatch";
+            // Casting a spell puts it on cooldown even with full mana and CastWait cleared.
+            Fight f = Scene(70);
+            f.Step(0, 0, Do.Prism, 0, 0, Do.Nothing, true);
+            if (f.Crabs[0].SpellWait[(int)Move.Prism] != Fight.CooldownOf(Move.Prism)) return "prism cooldown not set";
+            Run(f, 25, Do.Nothing, Do.Nothing);
+            f.Crabs[0].Mana = 100; f.Crabs[0].CastWait = 0;
+            f.Step(0, 0, Do.Prism, 0, 0, Do.Nothing, true);
+            if (f.Crabs[0].Act != Act.Free) return "prism cast while on cooldown";
+            // Once cooldown expires, it can be cast again.
+            f.Crabs[0].SpellWait[(int)Move.Prism] = 0;
+            f.Step(0, 0, Do.Prism, 0, 0, Do.Nothing, true);
+            return f.Crabs[0].Act == Act.Prism ? null : "prism failed after cooldown expired";
         });
         Check("the same move again is weaker", () =>
         {
@@ -526,6 +548,46 @@ static class Tests
             if (!ask0.Contains("Offense profile") || !ask1.Contains("Control profile")) return "missing curated per-crab metrics";
             if (sys0.Contains("worth copying") || sys1.Contains("worth copying")) return "still tells coach to copy rival";
             return null;
+        });
+        Check("crabs see active magic states and upgrade v4 brains losslessly", () =>
+        {
+            Fight f = Scene(40);
+            f.Crabs[1].PrismTicks = 30;
+            f.SpawnZone(ZoneKind.Gravity, f.Crabs[0].X, f.Crabs[0].Y, 68, 90, 1, 1);
+            f.SpawnZone(ZoneKind.Chronos, f.Crabs[0].X, f.Crabs[0].Y, 56, 90, 1, 1);
+            f.Step(0, 0, Do.Nothing, 0, 0, Do.Nothing, false);
+            var see = new float[Brain.Inputs];
+            Brain.See(f, 0, see);
+            if (see[75] != 1 || see[76] != 1 || see[78] != 1) return "did not see prism/slow/gravity";
+            // Verify v4 (74x32x24) loads losslessly into v5 (84x48x24) without losing Taught or Levels.
+            string path = Path.Combine(Path.GetTempPath(), "crab-v4-test-" + Guid.NewGuid().ToString("N") + ".dat");
+            try
+            {
+                const int oldSize = 74 * 32 + 32 * 24 + 24;
+                using (var w = new BinaryWriter(File.Create(path)))
+                {
+                    w.Write(0x43524234); w.Write(oldSize); w.Write(555);
+                    for (int i = 0; i < 2; i++)
+                    {
+                        for (int a = 0; a < 4; a++) for (int k = 0; k < oldSize; k++) w.Write((float)((k % 11 - 5) * 0.03));
+                        w.Write(0);
+                    }
+                    for (int i = 0; i < 2; i++)
+                    {
+                        w.Write(7 + i);
+                        for (int k = 0; k < oldSize; k++) w.Write((float)((k % 13 - 6) * 0.02));
+                    }
+                }
+                var upgraded = new School(path, 1);
+                if (upgraded.Taught != 555 || upgraded.Levels[0] != 7 || upgraded.Levels[1] != 8) return "lost metadata on v4 upgrade";
+                // Verify new hidden->output weights for existing outputs start at 0 (bit-for-bit identical initial logits).
+                int hoAt = Brain.Inputs * Brain.Hidden;
+                for (int j = 0; j < 24; j++)
+                    for (int k = 32; k < Brain.Hidden; k++)
+                        if (upgraded.Stars[0][hoAt + j * Brain.Hidden + k] != 0f) return "non-zero new hidden->out weight";
+                return null;
+            }
+            finally { File.Delete(path); }
         });
 
         Console.WriteLine(failed == 0 ? "all passed" : failed + " failed");

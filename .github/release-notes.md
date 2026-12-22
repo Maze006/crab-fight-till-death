@@ -1,12 +1,11 @@
 Two pixel crabs fight to the death across your whole screen, and learn as they go. On Windows, Mac and Android.
 
-### What's new in 1.3.0
+### What's new in 1.4.0
 
-- **7 shared magics:** Gravity Well (void pull + implosion), Chain Lightning (shock stun + bomb detonation), Mirror Clones (2 decoys), Meteor Swarm (barrage + burning craters), Chronos Bubble (60% enemy time slow), Reflector Prism (1.5x projectile reflect), and Phantom Blink (behind-enemy backstab + invulnerability).
-- **Speed-scaled weapon & spell damage:** Faster attacks deal lighter damage per hit; slower, heavier weapons and spells hit much harder.
-- **New KO finisher:** Spear Impale & Hang, where the victor hoists the loser on a spear while their limbs drop off one by one.
-- **Distinct styles & smarter coaching:** Orange and Blue fight with distinct kits, avoid move spam while allowing tactical follow-ups, and receive separate win-focused coaching briefs.
-- **Pre-trained starter brains:** Ships with trained LV13 / LV12 crabs (1,425 lessons). Re-installing upgrades older local brains with fewer lessons while keeping brains that have trained further.
+- **Per-spell cooldowns & balanced mana costs:** Every spell now has its own cooldown and mana cost scaled to its tactical advantage — cheaper, faster core spells (Gust, Ice, Fire, Wall, Chain Lightning) and higher-cost clutch magics (Gravity Well, Mirror Clones, Phantom Blink, Reflector Prism, Chronos Bubble, Meteor Swarm).
+- **Upgraded v5 neural network (`84 × 48 × 24`):** Crabs now directly see active Reflector Prisms, Chronos slow states, Gravity Wells, burning craters, Mirror Clones, and spell cooldowns — with lossless upgrade from existing v3 and v4 brains.
+- **Snapshot Matchup menu (Windows):** Pit saved batch snapshots against your current fighters (or save new batches) right from the tray menu without affecting your all-time score or background training.
+- **Updated pre-trained starter brains:** Ships with trained **Orange LV20 / Blue LV23** crabs (`2,079` lessons). Re-installing automatically upgrades older local brains with fewer lessons while keeping brains that have trained further.
 
 ### Windows
 

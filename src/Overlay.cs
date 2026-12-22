@@ -128,6 +128,7 @@ namespace CrabFight
         Picture picture;
         double lastFrame, lastLook = -1;
         bool isPaused, isCovered;
+        string matchupKey = "current";
         public int Frames;
         public double DrawSeconds;
 
@@ -188,8 +189,11 @@ namespace CrabFight
 
         void Keep()
         {
-            settings.WinsA = picture.Show.Wins[0];
-            settings.WinsB = picture.Show.Wins[1];
+            if (picture != null && !picture.IsExhibition)
+            {
+                settings.WinsA = picture.Show.Wins[0];
+                settings.WinsB = picture.Show.Wins[1];
+            }
             settings.Save();
         }
 
@@ -360,13 +364,95 @@ namespace CrabFight
             var trainers = new ToolStripMenuItem("Trainer model");
             ListTrainers(trainers, new string[0], "Looking for local models...");
             menu.Items.Add(trainers);
-            menu.Opening += delegate { FindTrainers(trainers); };
+            var matchups = new ToolStripMenuItem("Matchup");
+            menu.Items.Add(matchups);
+            menu.Opening += delegate { FindTrainers(trainers); ListMatchups(matchups); };
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Stop", null, delegate { Close(); });
             tray.ContextMenuStrip = menu;
             tray.Text = "Crab Fight";
             tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             tray.Visible = true;
+        }
+
+        string BatchesDir() { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "batches"); }
+
+        void UseMatchup(string key, string batchPath, string tag, bool oldOrange, bool oldBlue)
+        {
+            if (picture == null) return;
+            // Preserve the real all-time score before entering exhibition mode.
+            if (!picture.IsExhibition) Keep();
+            matchupKey = key;
+            if (!oldOrange && !oldBlue)
+            {
+                picture.Show.Wins[0] = settings.WinsA;
+                picture.Show.Wins[1] = settings.WinsB;
+                picture.SetMatchup(null, 0, "", null, 0, "");
+                LookAround();
+                return;
+            }
+            var snap = new School(batchPath, 1);
+            picture.Show.Wins[0] = 0;
+            picture.Show.Wins[1] = 0;
+            picture.SetMatchup(
+                oldOrange ? snap.Stars[0] : null, snap.Levels[0], oldOrange ? tag : "",
+                oldBlue ? snap.Stars[1] : null, snap.Levels[1], oldBlue ? tag : "");
+            LookAround();
+        }
+
+        void SaveBatchSnapshot()
+        {
+            string root = BatchesDir();
+            Directory.CreateDirectory(root);
+            int num = 1;
+            while (Directory.Exists(Path.Combine(root, num + " batch"))) num++;
+            string dir = Path.Combine(root, num + " batch");
+            Directory.CreateDirectory(dir);
+            coach.School.Save();
+            string src = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fighters.dat");
+            if (File.Exists(src)) File.Copy(src, Path.Combine(dir, "fighters.dat"), true);
+        }
+
+        void ListMatchups(ToolStripMenuItem list)
+        {
+            list.DropDownItems.Clear();
+            var live = new ToolStripMenuItem("Current Orange vs Current Blue") { Checked = matchupKey == "current" };
+            live.Click += delegate { UseMatchup("current", null, "", false, false); };
+            list.DropDownItems.Add(live);
+
+            string root = BatchesDir();
+            if (Directory.Exists(root))
+            {
+                string[] dirs = Directory.GetDirectories(root);
+                Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
+                foreach (string dir in dirs)
+                {
+                    string file = Path.Combine(dir, "fighters.dat");
+                    if (!File.Exists(file)) continue;
+                    string name = Path.GetFileName(dir);
+                    string tag = name.ToUpperInvariant();
+                    list.DropDownItems.Add(new ToolStripSeparator());
+
+                    string k1 = name + ":oldO";
+                    var m1 = new ToolStripMenuItem("Old Orange (" + name + ") vs Current Blue") { Checked = matchupKey == k1 };
+                    m1.Click += delegate { UseMatchup(k1, file, tag, true, false); };
+                    list.DropDownItems.Add(m1);
+
+                    string k2 = name + ":oldB";
+                    var m2 = new ToolStripMenuItem("Current Orange vs Old Blue (" + name + ")") { Checked = matchupKey == k2 };
+                    m2.Click += delegate { UseMatchup(k2, file, tag, false, true); };
+                    list.DropDownItems.Add(m2);
+
+                    string k3 = name + ":both";
+                    var m3 = new ToolStripMenuItem("Old Orange vs Old Blue (" + name + ")") { Checked = matchupKey == k3 };
+                    m3.Click += delegate { UseMatchup(k3, file, tag, true, true); };
+                    list.DropDownItems.Add(m3);
+                }
+            }
+            list.DropDownItems.Add(new ToolStripSeparator());
+            var save = new ToolStripMenuItem("Save current brains as new batch");
+            save.Click += delegate { SaveBatchSnapshot(); };
+            list.DropDownItems.Add(save);
         }
     }
 

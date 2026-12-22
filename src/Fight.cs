@@ -93,6 +93,7 @@ namespace CrabFight
         public int Flair; // a bit for every kind of Move it has pulled off this round
         public int LastMove, PrevMove, Streak, Repeats, Attacks;
         public readonly double[] Fresh = new double[Fight.MoveCount], Dealt = new double[Fight.MoveCount]; // for each Move: how rested it is, and the harm it has done
+        public readonly int[] SpellWait = new int[Fight.MoveCount]; // per-spell cooldown ticks remaining
 
         public bool Down { get { return Z <= 0; } }
 
@@ -128,7 +129,7 @@ namespace CrabFight
             LastMove = PrevMove = -1;
             Streak = Repeats = Attacks = 0;
             Act = Act.Enter; Gear = Gear.Spear; Chain = Slowed = false;
-            for (int k = 0; k < Fresh.Length; k++) { Fresh[k] = 1; Dealt[k] = 0; }
+            for (int k = 0; k < Fresh.Length; k++) { Fresh[k] = 1; Dealt[k] = 0; SpellWait[k] = 0; }
         }
 
         public void UseUp() { if (--Uses <= 0) Gear = Gear.Spear; }
@@ -138,14 +139,35 @@ namespace CrabFight
     {
         public const int MoveCount = 21;
         public const double HpMax = 24, ManaMax = 100, SoakShield = 0.99, SoakWeapon = 0.60, Gravity = 0.22;
-        public const double CostFire = 35, CostIce = 26, CostBolt = 38, CostBlink = 28, CostWall = 28, CostMeteor = 58, CostGust = 18, CostHeal = 20;
-        public const double CostGravity = 42, CostClones = 30, CostChronos = 32, CostPrism = 24;
+        public const double CostFire = 24, CostIce = 22, CostBolt = 32, CostBlink = 38, CostWall = 24, CostMeteor = 48, CostGust = 16, CostHeal = 20;
+        public const double CostGravity = 38, CostClones = 38, CostChronos = 44, CostPrism = 40;
         public const int HealTicks = 150;     // five seconds, if nobody interrupts
         public const double HealAll = 9;      // health a whole heal gives back
         public const int SuddenDeath = 1800;  // from here on both bleed until one falls
         public const int ThinkEvery = 3;      // ticks between decisions
         public const int WallLife = 240;
-        public const int GravityLife = 105, BurnLife = 120, ChronosLife = 120, CloneLife = 150, PrismLife = 60, ShockTicks = 24;
+        public const int GravityLife = 105, BurnLife = 120, ChronosLife = 105, CloneLife = 120, PrismLife = 60, ShockTicks = 24;
+
+        // Individual spell cooldowns (30 ticks = 1s): higher tactical advantage -> longer cooldown.
+        public static int CooldownOf(Move move)
+        {
+            switch (move)
+            {
+                case Move.Gust: return 75;       // 2.5s - light utility push/deflect
+                case Move.Ice: return 90;        // 3.0s - fast ranged + freeze
+                case Move.Fire: return 120;      // 4.0s - medium offensive fireball
+                case Move.Wall: return 180;      // 6.0s - tactical ice cover
+                case Move.Bolt: return 180;      // 6.0s - chain lightning + shock + detonation
+                case Move.Gravity: return 270;   // 9.0s - 3.5s void pull + implosion
+                case Move.Clones: return 270;    // 9.0s - 2 decoys for 4s
+                case Move.Blink: return 270;     // 9.0s - instant teleport + invuln + backstab
+                case Move.Prism: return 330;     // 11.0s - 2s 1.35x projectile/bomb reflect
+                case Move.Chronos: return 360;   // 12.0s - 3.5s 50% enemy slow dome
+                case Move.Meteor: return 390;    // 13.0s - 6-meteor swarm + burning craters
+                case Move.Heal: return 540;      // 18.0s - full heal channel
+                default: return 0;
+            }
+        }
         const double WallThick = 7, WallHalf = 18;
         static readonly int[] UsesOf = { 0, 9, 8, 3, 5, 3 };
         // What drops, guns, bombs and hammers twice as often as the rest.
@@ -539,9 +561,10 @@ namespace CrabFight
                     me.Begin(Act.Heal);
                     break;
                 case Do.Blink:
-                    if (me.CastWait > 0 || me.Mana < CostBlink) break;
+                    if (me.CastWait > 0 || me.SpellWait[(int)Move.Blink] > 0 || me.Mana < CostBlink) break;
                     me.Mana -= CostBlink;
                     me.CastWait = 32;
+                    me.SpellWait[(int)Move.Blink] = CooldownOf(Move.Blink);
                     double blinkForce = 0.3 + 0.7 * me.Fresh[(int)Move.Blink];
                     me.Fresh[(int)Move.Blink] *= 0.45;
                     me.NoteMove(Move.Blink);
@@ -573,8 +596,9 @@ namespace CrabFight
 
         static void Cast(Crab me, Act spell, Move move, double cost)
         {
-            if (me.CastWait > 0 || me.Mana < cost) return;
+            if (me.CastWait > 0 || me.SpellWait[(int)move] > 0 || me.Mana < cost) return;
             me.Mana -= cost;
+            me.SpellWait[(int)move] = CooldownOf(move);
             me.Attack(spell, move);
         }
 
@@ -951,8 +975,8 @@ namespace CrabFight
                     s.Vx = s.Vx * 0.86 + (tx / tf) * sp * 0.14;
                     s.Vy = s.Vy * 0.86 + (ty / tf) * sp * 0.14;
                 }
-                // Chronos Bubble slows enemy projectiles by 60%.
-                double timeScale = InsideChronos(s.X, s.Y, s.Owner) ? 0.4 : 1.0;
+                // Chronos Bubble slows enemy projectiles by 50%.
+                double timeScale = InsideChronos(s.X, s.Y, s.Owner) ? 0.5 : 1.0;
                 double oldX = s.X, oldY = s.Y;
                 s.X += s.Vx * timeScale;
                 s.Y += s.Vy * timeScale;
@@ -960,17 +984,17 @@ namespace CrabFight
                 if (s.Kind == Kind.Bomb) s.Vz -= 0.16 * timeScale;
                 s.Z += s.Vz * timeScale;
 
-                // Reflector Prism: reflects enemy projectiles & bombs back at 1.5x speed and damage!
+                // Reflector Prism: reflects enemy projectiles & bombs back at 1.35x speed and damage!
                 if (foe.PrismTicks > 0 && foe.Act < Act.Enter && Far(s.X - foe.X, s.Y - foe.Y) < 15 && Math.Abs(s.Z - foe.Z - 4) < 13)
                 {
                     Crab caster = Crabs[s.Owner];
                     double rdx = caster.X - s.X, rdy = caster.Y - s.Y, rfar = Math.Max(1, Far(rdx, rdy));
-                    double sp = Math.Max(5.5, Far(s.Vx, s.Vy)) * 1.5;
+                    double sp = Math.Max(5.5, Far(s.Vx, s.Vy)) * 1.35;
                     s.Owner = i;
                     s.Vx = rdx / rfar * sp;
                     s.Vy = rdy / rfar * sp;
                     if (s.Kind == Kind.Bomb) s.Vz = Math.Max(1.6, Math.Abs(s.Vz));
-                    s.Force = Math.Min(3.0, s.Force * 1.5);
+                    s.Force = Math.Min(2.7, s.Force * 1.35);
                     s.Age = 0;
                     foe.PrismFlash = 10;
                     foe.Show(Move.Prism);
@@ -1109,7 +1133,7 @@ namespace CrabFight
         {
             Crab me = Crabs[i];
             double oldX = me.X, oldY = me.Y;
-            double speedScale = me.Slowed && me.Act < Act.Enter ? 0.4 : 1.0;
+            double speedScale = me.Slowed && me.Act < Act.Enter ? 0.5 : 1.0;
             if (me.Act == Act.Ko && me.Down) Slow(me, 0.85);
             me.X = ClampX(me.X + me.Vx * speedScale);
             me.Y = ClampY(me.Y + me.Vy * speedScale);
@@ -1150,8 +1174,8 @@ namespace CrabFight
             {
                 Crab me = Crabs[i];
                 me.Slowed = me.Act < Act.Enter && InsideChronos(me.X, me.Y, i);
-                // Chronos Bubble slows opponent animation ticks by 60% (advances 2 of every 5 ticks).
-                bool advanceAnim = !me.Slowed || (++me.SlowPhase % 5 == 1 || me.SlowPhase % 5 == 3);
+                // Chronos Bubble slows opponent animation ticks by 50% (advances every other tick).
+                bool advanceAnim = !me.Slowed || (++me.SlowPhase % 2 == 1);
                 if (advanceAnim) me.T++;
                 if (me.Act != Act.Heal) me.Mana = Math.Min(ManaMax, me.Mana + 0.34);
                 if (me.DashWait > 0) me.DashWait--;
@@ -1172,7 +1196,11 @@ namespace CrabFight
                     me.SwarmLeft--;
                     me.SwarmTicks = 15;
                 }
-                for (int k = 0; k < me.Fresh.Length; k++) me.Fresh[k] = Math.Min(1, me.Fresh[k] + 0.006);
+                for (int k = 0; k < me.Fresh.Length; k++)
+                {
+                    me.Fresh[k] = Math.Min(1, me.Fresh[k] + 0.006);
+                    if (me.SpellWait[k] > 0) me.SpellWait[k]--;
+                }
             }
             for (int k = 0; k < Walls.Length; k++)
                 if (Walls[k].Hp > 0 && ++Walls[k].Age > WallLife) HitWall(k, 99);
@@ -1184,7 +1212,7 @@ namespace CrabFight
                 if (Crabs[i].Act >= Act.Enter) continue;
                 if (Crabs[i].Act != Act.Free)
                 {
-                    if (!Crabs[i].Slowed || Crabs[i].SlowPhase % 5 == 1 || Crabs[i].SlowPhase % 5 == 3)
+                    if (!Crabs[i].Slowed || Crabs[i].SlowPhase % 2 == 1)
                         Carry(i, i == 0 ? do0 : do1);
                 }
                 else if (i == 0) Choose(0, on0, side0, do0, isFresh);

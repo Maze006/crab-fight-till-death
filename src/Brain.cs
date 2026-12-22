@@ -23,7 +23,7 @@ namespace CrabFight
 
     public static class Brain
     {
-        public const int Inputs = 74, Hidden = 32, Ways = 3, Dos = 18, Outputs = 2 * Ways + Dos;
+        public const int Inputs = 84, Hidden = 48, Ways = 3, Dos = 18, Outputs = 2 * Ways + Dos;
         public const int Size = Inputs * Hidden + Hidden * Outputs + Outputs;
 
         static float Lim(double v) { return (float)Math.Max(-1, Math.Min(1, v)); }
@@ -140,6 +140,26 @@ namespace CrabFight
             o[n++] = (float)me.Fresh[(int)Move.Meteor];
             o[n++] = (float)me.Fresh[(int)Move.Gust];
             o[n++] = Is(me.IceSafe > 0);
+            // Magic awareness: Prism, Chronos, Gravity Well, Burning craters, Mirror Clones, and spell cooldowns.
+            bool inGravity = false, inBurn = false, foeClones = false;
+            foreach (Zone z in f.Zones)
+            {
+                if (z.Kind == ZoneKind.Gravity && z.Owner != i && Fight.Far(me.X - z.X, me.Y - z.Y) < z.Radius) inGravity = true;
+                else if (z.Kind == ZoneKind.Burn && Fight.Far(me.X - z.X, me.Y - z.Y) < z.Radius + 6) inBurn = true;
+            }
+            foreach (Decoy d in f.Decoys) if (d.Alive && d.Owner != i) { foeClones = true; break; }
+            o[n++] = Is(me.PrismTicks > 0);
+            o[n++] = Is(foe.PrismTicks > 0);
+            o[n++] = Is(me.Slowed);
+            o[n++] = Is(foe.Slowed);
+            o[n++] = Is(inGravity);
+            o[n++] = Is(inBurn);
+            o[n++] = Is(foeClones);
+            o[n++] = Is(me.SpellWait[(int)Move.Blink] <= 0 && me.Mana >= Fight.CostBlink);
+            o[n++] = Is(me.SpellWait[(int)Move.Prism] <= 0 && me.Mana >= Fight.CostPrism);
+            o[n++] = Is((me.SpellWait[(int)Move.Gravity] <= 0 && me.Mana >= Fight.CostGravity)
+                || (me.SpellWait[(int)Move.Chronos] <= 0 && me.Mana >= Fight.CostChronos)
+                || (me.SpellWait[(int)Move.Meteor] <= 0 && me.Mana >= Fight.CostMeteor));
             if (n != Inputs) throw new InvalidOperationException("the crabs know " + n + " things, not " + Inputs);
         }
 
@@ -183,17 +203,17 @@ namespace CrabFight
                     if (me.Gear == Gear.Gun || me.Gear == Gear.Bow) return far > 14 && far < 200;
                     if (me.Gear == Gear.Bomb) return far > 20 && far < 140;
                     return far < 34;
-                case Do.Fire: return me.CastWait <= 0 && me.Mana >= Fight.CostFire && far > 14 && far < 150;
-                case Do.Ice: return me.CastWait <= 0 && me.Mana >= Fight.CostIce && far > 14 && far < 140;
-                case Do.Bolt: return me.CastWait <= 0 && me.Mana >= Fight.CostBolt;
-                case Do.Blink: return me.CastWait <= 0 && me.Mana >= Fight.CostBlink && far > 22;
-                case Do.Wall: return me.CastWait <= 0 && me.Mana >= Fight.CostWall && far > 30;
-                case Do.Meteor: return me.CastWait <= 0 && me.Mana >= Fight.CostMeteor;
-                case Do.Gust: return me.CastWait <= 0 && me.Mana >= Fight.CostGust && far < 65;
-                case Do.Gravity: return me.CastWait <= 0 && me.Mana >= Fight.CostGravity && far < 160;
-                case Do.Clones: return me.CastWait <= 0 && me.Mana >= Fight.CostClones;
-                case Do.Chronos: return me.CastWait <= 0 && me.Mana >= Fight.CostChronos && far < 120;
-                case Do.Prism: return me.CastWait <= 0 && me.Mana >= Fight.CostPrism && me.PrismTicks <= 0;
+                case Do.Fire: return me.CastWait <= 0 && me.SpellWait[(int)Move.Fire] <= 0 && me.Mana >= Fight.CostFire && far > 14 && far < 150;
+                case Do.Ice: return me.CastWait <= 0 && me.SpellWait[(int)Move.Ice] <= 0 && me.Mana >= Fight.CostIce && far > 14 && far < 140;
+                case Do.Bolt: return me.CastWait <= 0 && me.SpellWait[(int)Move.Bolt] <= 0 && me.Mana >= Fight.CostBolt;
+                case Do.Blink: return me.CastWait <= 0 && me.SpellWait[(int)Move.Blink] <= 0 && me.Mana >= Fight.CostBlink && far > 22;
+                case Do.Wall: return me.CastWait <= 0 && me.SpellWait[(int)Move.Wall] <= 0 && me.Mana >= Fight.CostWall && far > 30;
+                case Do.Meteor: return me.CastWait <= 0 && me.SpellWait[(int)Move.Meteor] <= 0 && me.Mana >= Fight.CostMeteor;
+                case Do.Gust: return me.CastWait <= 0 && me.SpellWait[(int)Move.Gust] <= 0 && me.Mana >= Fight.CostGust && far < 65;
+                case Do.Gravity: return me.CastWait <= 0 && me.SpellWait[(int)Move.Gravity] <= 0 && me.Mana >= Fight.CostGravity && far < 160;
+                case Do.Clones: return me.CastWait <= 0 && me.SpellWait[(int)Move.Clones] <= 0 && me.Mana >= Fight.CostClones;
+                case Do.Chronos: return me.CastWait <= 0 && me.SpellWait[(int)Move.Chronos] <= 0 && me.Mana >= Fight.CostChronos && far < 120;
+                case Do.Prism: return me.CastWait <= 0 && me.SpellWait[(int)Move.Prism] <= 0 && me.Mana >= Fight.CostPrism && me.PrismTicks <= 0;
                 default: return false;
             }
         }
@@ -232,10 +252,12 @@ namespace CrabFight
             if (me.Act == Act.Free)
             {
                 // Block spamming (3+ repeats), while allowing a tactical 2nd use when clearly best.
+                // Also steer away from spells currently on cooldown so think ticks aren't wasted.
                 for (int d = 0; d < Dos; d++)
                 {
                     int mv = MoveOfDo(me, (Do)d);
                     if (mv < 0) continue;
+                    if (me.SpellWait[mv] > 0) m.Out[2 * Ways + d] -= 4.5f;
                     if (mv == me.LastMove) m.Out[2 * Ways + d] -= me.Streak >= 2 ? 3.4f + 1.5f * me.Streak : 1.0f;
                     else if (mv == me.PrevMove) m.Out[2 * Ways + d] -= 0.4f;
                 }
@@ -247,7 +269,8 @@ namespace CrabFight
         static Do TryItch(Crab me, Do current, Do candidate)
         {
             int mv = MoveOfDo(me, candidate);
-            return mv >= 0 && mv == me.LastMove ? current : candidate;
+            if (mv >= 0 && (mv == me.LastMove || me.SpellWait[mv] > 0)) return current;
+            return candidate;
         }
 
         // Itchy claws. Both crabs share the full 7-magic arsenal plus weapons,
@@ -403,9 +426,9 @@ namespace CrabFight
     // Both brains, their past selves, and the lessons.
     public sealed class School
     {
-        const int Magic = 0x43524234; // the file's format; change it when the rules or the network change
-        const int OldMagic = 0x43524233, OldOutputs = 20;
-        const int OldSize = Brain.Inputs * Brain.Hidden + Brain.Hidden * OldOutputs + OldOutputs;
+        const int Magic = 0x43524235; // v5: 84 inputs, 48 hidden, 24 outputs
+        const int MagicV4 = 0x43524234, InV4 = 74, HidV4 = 32, OutV4 = 24, SizeV4 = InV4 * HidV4 + HidV4 * OutV4 + OutV4;
+        const int MagicV3 = 0x43524233, InV3 = 74, HidV3 = 32, OutV3 = 20, SizeV3 = InV3 * HidV3 + HidV3 * OutV3 + OutV3;
         const int PracticeTicks = 1100, PastKept = 24;
         // What it is worth to pull off each kind of Move in a round, besides
         // winning it. Each crab has its own style, while both share all 7 magics
@@ -452,16 +475,28 @@ namespace CrabFight
         static void Write(BinaryWriter w, float[] v) { foreach (float x in v) w.Write(x); }
         static void Read(BinaryReader r, float[] v) { for (int k = 0; k < v.Length; k++) v[k] = r.ReadSingle(); }
 
-        // Losslessly upgrades a v3 (20-output) brain into v4 (24-output), preserving all learned weights.
-        void ReadUpgraded(BinaryReader r, float[] v, bool initNew)
+        // Losslessly upgrades a v3 (74x32x20) or v4 (74x32x24) brain into v5 (84x48x24).
+        // Existing connections are preserved verbatim and new hidden->output weights start at 0,
+        // so an upgraded v4 brain produces bit-for-bit identical logits on frame 0 with zero skill loss.
+        void ReadUpgraded(BinaryReader r, float[] v, int oldIn, int oldHid, int oldOut, bool initNew)
         {
-            int ih = Brain.Inputs * Brain.Hidden;
-            for (int k = 0; k < ih; k++) v[k] = r.ReadSingle();
-            int oldHo = Brain.Hidden * OldOutputs, newHo = Brain.Hidden * Brain.Outputs;
-            for (int k = 0; k < oldHo; k++) v[ih + k] = r.ReadSingle();
-            for (int k = oldHo; k < newHo; k++) v[ih + k] = initNew ? (float)(0.04 * Normal()) : 0f;
-            for (int k = 0; k < OldOutputs; k++) v[ih + newHo + k] = r.ReadSingle();
-            for (int k = OldOutputs; k < Brain.Outputs; k++) v[ih + newHo + k] = 0f;
+            Array.Clear(v, 0, v.Length);
+            // 1. Input -> Hidden (Hidden rows of length Inputs)
+            for (int j = 0; j < oldHid; j++)
+                for (int k = 0; k < oldIn; k++) v[j * Brain.Inputs + k] = r.ReadSingle();
+            if (initNew)
+                for (int j = oldHid; j < Brain.Hidden; j++)
+                    for (int k = 0; k < Brain.Inputs; k++) v[j * Brain.Inputs + k] = (float)(0.05 * Normal());
+            // 2. Hidden -> Output (Outputs rows of length Hidden)
+            int hoAt = Brain.Inputs * Brain.Hidden;
+            for (int j = 0; j < oldOut; j++)
+                for (int k = 0; k < oldHid; k++) v[hoAt + j * Brain.Hidden + k] = r.ReadSingle();
+            if (initNew)
+                for (int j = oldOut; j < Brain.Outputs; j++)
+                    for (int k = 0; k < Brain.Hidden; k++) v[hoAt + j * Brain.Hidden + k] = (float)(0.04 * Normal());
+            // 3. Output biases (length Outputs)
+            int bAt = hoAt + Brain.Hidden * Brain.Outputs;
+            for (int j = 0; j < oldOut; j++) v[bAt + j] = r.ReadSingle();
         }
 
         void Load()
@@ -473,18 +508,26 @@ namespace CrabFight
             {
                 int magic = r.ReadInt32(), size = r.ReadInt32();
                 bool isCurrent = magic == Magic && size == Brain.Size;
-                bool isOld = magic == OldMagic && size == OldSize;
-                if (!isCurrent && !isOld) return; // made for other rules: start again
+                bool isV4 = magic == MagicV4 && size == SizeV4;
+                bool isV3 = magic == MagicV3 && size == SizeV3;
+                if (!isCurrent && !isV4 && !isV3) return; // made for other rules: start again
+                int oldIn = isV3 ? InV3 : InV4, oldHid = isV3 ? HidV3 : HidV4, oldOut = isV3 ? OutV3 : OutV4;
                 Taught = r.ReadInt32();
                 for (int i = 0; i < 2; i++)
                 {
                     if (isCurrent) { Read(r, Brains[i]); Read(r, First[i]); Read(r, mean[i]); Read(r, power[i]); }
-                    else { ReadUpgraded(r, Brains[i], true); ReadUpgraded(r, First[i], true); ReadUpgraded(r, mean[i], false); ReadUpgraded(r, power[i], false); }
+                    else
+                    {
+                        ReadUpgraded(r, Brains[i], oldIn, oldHid, oldOut, true);
+                        ReadUpgraded(r, First[i], oldIn, oldHid, oldOut, true);
+                        ReadUpgraded(r, mean[i], oldIn, oldHid, oldOut, false);
+                        ReadUpgraded(r, power[i], oldIn, oldHid, oldOut, false);
+                    }
                     int count = r.ReadInt32();
                     for (int k = 0; k < count; k++)
                     {
                         var old = new float[Brain.Size];
-                        if (isCurrent) Read(r, old); else ReadUpgraded(r, old, true);
+                        if (isCurrent) Read(r, old); else ReadUpgraded(r, old, oldIn, oldHid, oldOut, true);
                         Past[i].Add(old);
                     }
                 }
@@ -493,7 +536,7 @@ namespace CrabFight
                 {
                     Levels[i] = r.ReadInt32();
                     Stars[i] = new float[Brain.Size];
-                    if (isCurrent) Read(r, Stars[i]); else ReadUpgraded(r, Stars[i], true);
+                    if (isCurrent) Read(r, Stars[i]); else ReadUpgraded(r, Stars[i], oldIn, oldHid, oldOut, true);
                 }
             }
         }
